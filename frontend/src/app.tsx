@@ -1,6 +1,23 @@
 import { useEffect, useState } from "react";
 
 type ProtectedWorkspace = "admin" | "employee";
+type BuyerShop = { id: number; name: string };
+type BuyerProduct = { id: number; name: string; unit: "kg" | "piece" };
+type BuyerLine = { productId: string; quantity: string };
+
+async function requestJson<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetch(path, {
+    ...options,
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+  });
+  if (!response.headers.get("content-type")?.includes("json")) {
+    throw new Error("The live GitHub Pages site has no ERP API. Orders require the Python backend.");
+  }
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "The request could not be completed.");
+  return result as T;
+}
 
 export default function App() {
   const [workspace, setWorkspace] = useState(
@@ -9,6 +26,12 @@ export default function App() {
   const [authState, setAuthState] = useState<"checking" | "sign-in" | "ready" | "error">("checking");
   const [signInRole, setSignInRole] = useState<ProtectedWorkspace>("admin");
   const [loginError, setLoginError] = useState("");
+  const [buyerShops, setBuyerShops] = useState<BuyerShop[]>([]);
+  const [buyerProducts, setBuyerProducts] = useState<BuyerProduct[]>([]);
+  const [buyerLines, setBuyerLines] = useState<BuyerLine[]>([{ productId: "", quantity: "1" }]);
+  const [buyerLoading, setBuyerLoading] = useState(false);
+  const [buyerError, setBuyerError] = useState("");
+  const [buyerOrder, setBuyerOrder] = useState<{ orderNumber: string; shopName: string; lines: BuyerLine[] } | null>(null);
 
   useEffect(() => {
     const handlePopState = () => window.location.reload();
@@ -53,6 +76,7 @@ export default function App() {
 
   useEffect(() => {
     if (authState !== "ready" || !workspace) return;
+    if (workspace === "buyer") return;
     if (document.querySelector("script[data-legacy-app]")) return;
     const script = document.createElement("script");
     script.src = new URL(/* @vite-ignore */ "../app.js", import.meta.url).href;
@@ -60,6 +84,26 @@ export default function App() {
     script.async = false;
     document.body.append(script);
   }, [authState, workspace]);
+
+  useEffect(() => {
+    if (workspace !== "buyer") return;
+    let cancelled = false;
+    setBuyerLoading(true);
+    Promise.all([
+      requestJson<BuyerShop[]>("/api/buyer/shops"),
+      requestJson<BuyerProduct[]>("/api/buyer/products"),
+    ]).then(([shops, products]) => {
+      if (cancelled) return;
+      setBuyerShops(shops);
+      setBuyerProducts(products);
+      setBuyerLines([{ productId: products[0] ? String(products[0].id) : "", quantity: "1" }]);
+    }).catch((error: unknown) => {
+      if (!cancelled) setBuyerError(error instanceof Error ? error.message : "Unable to load the order form.");
+    }).finally(() => {
+      if (!cancelled) setBuyerLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [workspace]);
 
   function openWorkspace(role: "admin" | "employee" | "buyer") {
     const url = new URL(window.location.href);
@@ -95,6 +139,41 @@ export default function App() {
     }
   }
 
+  async function submitBuyerOrder(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBuyerError("");
+    const formData = new FormData(event.currentTarget);
+    const shopId = Number(formData.get("shop_id"));
+    const notes = String(formData.get("notes") || "").trim();
+    const productIds = buyerLines.map((line) => Number(line.productId));
+    if (new Set(productIds).size !== productIds.length) {
+      setBuyerError("Each product can only be listed once per order.");
+      return;
+    }
+    const lines = buyerLines.map((line) => ({
+      product_id: Number(line.productId),
+      quantity: line.quantity,
+    }));
+    try {
+      const result = await requestJson<{ order_number: string }>("/api/buyer/orders", {
+        method: "POST",
+        body: JSON.stringify({ shop_id: shopId, items: lines, notes }),
+      });
+      const shop = buyerShops.find((item) => item.id === shopId);
+      setBuyerOrder({ orderNumber: result.order_number, shopName: shop?.name || "Selected shop", lines: [...buyerLines] });
+    } catch (error) {
+      setBuyerError(error instanceof Error ? error.message : "Unable to submit the order.");
+    }
+  }
+
+  function returnHome() {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("workspace");
+    url.searchParams.delete("section");
+    window.history.pushState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    setWorkspace(null);
+  }
+
   return (
     <>
       <main id="role-app" className="role-app" aria-live="polite">
@@ -122,6 +201,70 @@ export default function App() {
               </button>
             </section>
             <p className="role-footnote">For your security, product prices and payment balances are only available inside the administrator workspace.</p>
+          </div>
+        )}
+        {workspace === "buyer" && (
+          <div className="role-shell">
+            <header className="role-header">
+              <span className="role-brand"><span className="role-brand-mark">N</span><span>NEXOCOUR<small>BRANCH ORDER DESK</small></span></span>
+              <button className="button secondary" type="button" onClick={returnHome}>All workspaces</button>
+            </header>
+            {buyerLoading && <section className="role-login-box"><h1>Loading order form…</h1></section>}
+            {!buyerLoading && buyerError && <section className="role-login-box"><h1>Could not load orders</h1><p role="alert">{buyerError}</p><button className="button secondary" onClick={returnHome}>All workspaces</button></section>}
+            {!buyerLoading && !buyerError && buyerOrder && (
+              <section className="role-login-box buyer-confirmation">
+                <div className="eyebrow">ORDER RECEIVED</div>
+                <h1>Thank you. Your order is in.</h1>
+                <p>Order <strong>{buyerOrder.orderNumber}</strong> for <strong>{buyerOrder.shopName}</strong></p>
+                <ul>{buyerOrder.lines.map((line, index) => {
+                  const product = buyerProducts.find((item) => String(item.id) === line.productId);
+                  return <li key={`${line.productId}-${index}`}>{product?.name || "Product"}: {line.quantity} {product?.unit === "piece" ? "pieces" : "kg"}</li>;
+                })}</ul>
+                <div className="role-toolbar-actions"><button className="button primary" onClick={() => window.print()}>Print order</button><button className="button secondary" onClick={returnHome}>All workspaces</button></div>
+              </section>
+            )}
+            {!buyerLoading && !buyerError && !buyerOrder && (
+              <>
+                <div className="role-main-heading"><div><div className="eyebrow">NEXOCOUR / BUYER</div><h1>Place a branch order</h1><p>Choose your branch and requested quantities. Prices are private and are not shown here.</p></div></div>
+                {!buyerShops.length ? <div className="role-empty">No active shops are available for ordering.</div> : (
+                  <section className="role-card-panel">
+                    <form className="role-form-grid" onSubmit={submitBuyerOrder}>
+                      <label className="full-width">Branch<select name="shop_id" required>{buyerShops.map((shop) => <option key={shop.id} value={shop.id}>{shop.name}</option>)}</select></label>
+                      {buyerProducts.length === 0 ? <div className="role-empty full-width">No priced products are available yet.</div> : (
+                        <div className="order-lines full-width">
+                          {buyerLines.map((line, index) => {
+                            const product = buyerProducts.find((item) => String(item.id) === line.productId) || buyerProducts[0];
+                            const unit = product?.unit || "kg";
+                            return (
+                              <div className="order-line" key={`buyer-line-${index}`}>
+                                <label>Product<select value={line.productId} required onChange={(event) => {
+                                  const selected = buyerProducts.find((item) => String(item.id) === event.target.value);
+                                  setBuyerLines((current) => current.map((item, lineIndex) => lineIndex === index
+                                    ? { productId: event.target.value, quantity: selected?.unit === "piece" ? "1" : "1.000" }
+                                    : item));
+                                }}>
+                                  {buyerProducts.map((item) => <option key={item.id} value={item.id} disabled={buyerLines.some((other, otherIndex) => otherIndex !== index && other.productId === String(item.id))}>{item.name}</option>)}
+                                </select></label>
+                                <label>Weight / quantity<input type="number" min={unit === "kg" ? "0.001" : "1"} step={unit === "kg" ? "0.001" : "1"} required value={line.quantity} onChange={(event) => setBuyerLines((current) => current.map((item, lineIndex) => lineIndex === index ? { ...item, quantity: event.target.value } : item))} /></label>
+                                <span className="line-unit">{unit === "kg" ? "kg" : "pieces"}</span>
+                                {buyerLines.length > 1 && <button className="line-remove" type="button" aria-label="Remove product" onClick={() => setBuyerLines((current) => current.filter((_, lineIndex) => lineIndex !== index))}>×</button>}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {buyerProducts.length > buyerLines.length && <button className="button secondary full-width" type="button" onClick={() => {
+                        const next = buyerProducts.find((product) => !buyerLines.some((line) => line.productId === String(product.id)));
+                        if (next) setBuyerLines((current) => [...current, { productId: String(next.id), quantity: next.unit === "piece" ? "1" : "1.000" }]);
+                      }}>＋ Add another product</button>}
+                      <label className="full-width">Order notes<input name="notes" maxLength={500} placeholder="Optional delivery or packing instructions" /></label>
+                      {buyerError && <p className="error-message full-width" role="alert">{buyerError}</p>}
+                      <button className="button primary full-width" type="submit" disabled={!buyerProducts.length}>Submit order</button>
+                    </form>
+                  </section>
+                )}
+              </>
+            )}
           </div>
         )}
         {workspace === "admin" || workspace === "employee" ? (
