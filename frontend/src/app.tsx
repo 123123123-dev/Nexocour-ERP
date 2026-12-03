@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import EmployeeWorkspace from "./EmployeeWorkspace";
 
 type ProtectedWorkspace = "admin" | "employee";
 type BuyerShop = { id: number; name: string };
@@ -76,7 +77,7 @@ export default function App() {
 
   useEffect(() => {
     if (authState !== "ready" || !workspace) return;
-    if (workspace === "buyer") return;
+    if (workspace === "buyer" || workspace === "employee") return;
     if (document.querySelector("script[data-legacy-app]")) return;
     const script = document.createElement("script");
     script.src = new URL(/* @vite-ignore */ "../app.js", import.meta.url).href;
@@ -267,7 +268,8 @@ export default function App() {
             )}
           </div>
         )}
-        {workspace === "admin" || workspace === "employee" ? (
+        {workspace === "employee" && authState === "ready" && <EmployeeWorkspace />}
+        {(workspace === "admin" || workspace === "employee") && authState !== "ready" ? (
           <div className="role-shell">
             <header className="role-header">
               <span className="role-brand"><span className="role-brand-mark">N</span><span>NEXOCOUR<small>BRANCH ORDER DESK</small></span></span>
