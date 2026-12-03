@@ -1,9 +1,14 @@
 import { useEffect, useState } from "react";
 
+type ProtectedWorkspace = "admin" | "employee";
+
 export default function App() {
   const [workspace, setWorkspace] = useState(
     () => new URLSearchParams(window.location.search).get("workspace"),
   );
+  const [authState, setAuthState] = useState<"checking" | "sign-in" | "ready" | "error">("checking");
+  const [signInRole, setSignInRole] = useState<ProtectedWorkspace>("admin");
+  const [loginError, setLoginError] = useState("");
 
   useEffect(() => {
     const handlePopState = () => window.location.reload();
@@ -13,14 +18,48 @@ export default function App() {
 
   useEffect(() => {
     if (!workspace) return;
-    if (document.querySelector("script[data-legacy-app]")) return;
 
+    if (workspace !== "admin" && workspace !== "employee") {
+      setAuthState("ready");
+      return;
+    }
+
+    let cancelled = false;
+    setSignInRole(workspace);
+    setAuthState("checking");
+    fetch("/api/auth/session", { credentials: "same-origin" })
+      .then(async (response) => {
+        if (!response.headers.get("content-type")?.includes("json")) {
+          throw new Error("The live GitHub Pages site has no ERP API. Sign-in requires the Python backend.");
+        }
+        if (!response.ok) throw new Error("Could not check the current sign-in session.");
+        return response.json();
+      })
+      .then((session: { role: string | null }) => {
+        if (cancelled) return;
+        const authorized = session.role === workspace
+          || (workspace === "admin" && session.role === "admin-pending");
+        if (authorized) setAuthState("ready");
+        else setAuthState("sign-in");
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setLoginError(error instanceof Error ? error.message : "Unable to connect to the ERP server.");
+        setAuthState("error");
+      });
+
+    return () => { cancelled = true; };
+  }, [workspace]);
+
+  useEffect(() => {
+    if (authState !== "ready" || !workspace) return;
+    if (document.querySelector("script[data-legacy-app]")) return;
     const script = document.createElement("script");
     script.src = new URL(/* @vite-ignore */ "../app.js", import.meta.url).href;
     script.dataset.legacyApp = "true";
     script.async = false;
     document.body.append(script);
-  }, [workspace]);
+  }, [authState, workspace]);
 
   function openWorkspace(role: "admin" | "employee" | "buyer") {
     const url = new URL(window.location.href);
@@ -30,6 +69,30 @@ export default function App() {
     else url.searchParams.delete("section");
     window.history.pushState({}, "", `${url.pathname}${url.search}${url.hash}`);
     setWorkspace(role);
+  }
+
+  async function submitSignIn(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLoginError("");
+    const form = event.currentTarget;
+    const password = new FormData(form).get("password");
+    if (typeof password !== "string") return;
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: signInRole, password }),
+      });
+      if (!response.headers.get("content-type")?.includes("json")) {
+        throw new Error("The live GitHub Pages site has no ERP API. Sign-in requires the Python backend.");
+      }
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Sign-in failed.");
+      window.location.reload();
+    } catch (error) {
+      setLoginError(error instanceof Error ? error.message : "Sign-in failed.");
+    }
   }
 
   return (
@@ -61,6 +124,29 @@ export default function App() {
             <p className="role-footnote">For your security, product prices and payment balances are only available inside the administrator workspace.</p>
           </div>
         )}
+        {workspace === "admin" || workspace === "employee" ? (
+          <div className="role-shell">
+            <header className="role-header">
+              <span className="role-brand"><span className="role-brand-mark">N</span><span>NEXOCOUR<small>BRANCH ORDER DESK</small></span></span>
+              <button className="button secondary" type="button" onClick={() => openWorkspace("buyer")}>All workspaces</button>
+            </header>
+            {authState === "checking" && <section className="role-login-box"><h1>Checking sign-in…</h1></section>}
+            {authState === "sign-in" && (
+              <section className="role-login-box">
+                <div className="eyebrow">{signInRole === "admin" ? "ADMINISTRATOR ACCESS" : "EMPLOYEE ACCESS"}</div>
+                <h1>{signInRole === "admin" ? "Welcome back" : "Employee sign in"}</h1>
+                <p>{signInRole === "admin" ? "Enter the administrator password to access branch settings, product prices, and financial records." : "Enter the shared employee password to view and prepare branch orders."}</p>
+                <form className="role-form-grid" onSubmit={submitSignIn}>
+                  <label>Password<input name="password" type="password" autoComplete="current-password" required maxLength={128} /></label>
+                  {loginError && <p className="error-message" role="alert">{loginError}</p>}
+                  <button className="button primary" type="submit">Unlock {signInRole === "admin" ? "administrator" : "employee"} workspace</button>
+                </form>
+                {signInRole === "admin" && <p className="role-secure-note">Once a device fingerprint is enrolled, Admin sign-in also requires device verification.</p>}
+              </section>
+            )}
+            {authState === "error" && <section className="role-login-box"><h1>Unable to connect</h1><p role="alert">{loginError}</p></section>}
+          </div>
+        ) : null}
       </main>
       <div id="app-shell" className="app-shell" hidden>
         <aside className="sidebar">
