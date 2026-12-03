@@ -13,6 +13,10 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000). SQLite data is stored in `d
 
 The plain app URL opens the workspace chooser. Direct links use `?workspace=admin`, `?workspace=employee`, or `?workspace=buyer`; add `&section=products` (Admin) or `&section=new-order` (Employee) to open a specific section. The Business ERP workspace uses `?workspace=erp&section=pos`. Protected links still require the matching sign-in.
 
+## Frontend development
+
+The React/TypeScript entry is in `frontend/src`. Run `npm install` once, start the Python server with `python3 server.py`, then run `npm run dev` in another terminal. Vite serves the frontend on port 5173 and proxies API requests to port 8000. Run `npm run build` to generate the static frontend in `static/` for deployment. Existing screen workflows are currently kept working through `static/app.js` while they are migrated into React.
+
 ## First sign-in
 
 The home screen offers three workspaces:
