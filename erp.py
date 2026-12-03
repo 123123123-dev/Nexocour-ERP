@@ -933,6 +933,21 @@ class ERP:
                         unit_price_paisa, line_total_paisa FROM shop_order_items
                         WHERE order_id=? ORDER BY id""", (order["id"],),
                 )
+                order["shipments"] = self._rows(
+                    conn,
+                    """SELECT id, total_weight_milli, created_at
+                       FROM shop_shipments WHERE order_id=? ORDER BY id""",
+                    (order["id"],),
+                )
+                order["shipped_weight_milli"] = 0
+                for shipment in order["shipments"]:
+                    shipment["trays"] = self._rows(
+                        conn,
+                        """SELECT tray_number, weight_milli FROM shop_shipment_trays
+                           WHERE shipment_id=? ORDER BY tray_number""",
+                        (shipment["id"],),
+                    )
+                    order["shipped_weight_milli"] += shipment["total_weight_milli"]
                 if not include_prices:
                     for item in order["items"]:
                         item.pop("unit_price_paisa")
@@ -941,6 +956,62 @@ class ERP:
                         order.pop(key)
                     order.pop("status")
             return orders
+
+    def record_shop_shipment(self, order_id, data):
+        order_id = self._positive_int(order_id, "order")
+        raw_weights = data.get("weights")
+        if not isinstance(raw_weights, list) or not 1 <= len(raw_weights) <= 100:
+            raise ERPError("Enter the weight for between 1 and 100 trays")
+        weights = []
+        total_weight = 0
+        for raw_weight in raw_weights:
+            try:
+                weight = Decimal(str(raw_weight))
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise ERPError("Each tray weight must be a valid number in kg") from exc
+            if not weight.is_finite() or weight <= 0:
+                raise ERPError("Each tray weight must be greater than zero")
+            if weight.as_tuple().exponent < -3:
+                raise ERPError("Tray weights can have at most three decimal places")
+            if weight > Decimal(MAX_SQLITE_INTEGER) / 1000:
+                raise ERPError("Total shipment weight is too large")
+            weight_milli = int(weight * 1000)
+            if weight_milli < 1:
+                raise ERPError("Each tray must weigh at least 0.001 kg")
+            if total_weight > MAX_SQLITE_INTEGER - weight_milli:
+                raise ERPError("Total shipment weight is too large")
+            weights.append(weight_milli)
+            total_weight += weight_milli
+
+        with self.connect() as conn:
+            order = conn.execute(
+                "SELECT status FROM shop_orders WHERE id=?", (order_id,)
+            ).fetchone()
+            if not order:
+                raise ERPError("Order not found", 404)
+            if order["status"] == "cancelled":
+                raise ERPError("Cannot record a shipment for a cancelled order")
+            cursor = conn.execute(
+                """INSERT INTO shop_shipments(order_id, total_weight_milli)
+                   VALUES (?, ?)""",
+                (order_id, total_weight),
+            )
+            conn.executemany(
+                """INSERT INTO shop_shipment_trays
+                   (shipment_id, tray_number, weight_milli) VALUES (?, ?, ?)""",
+                [(cursor.lastrowid, number, weight)
+                 for number, weight in enumerate(weights, start=1)],
+            )
+            self._audit(
+                conn, 1, "recorded", "shop_shipment", cursor.lastrowid,
+                f"order_id={order_id}; trays={len(weights)}; weight_milli={total_weight}",
+            )
+            return {
+                "id": cursor.lastrowid,
+                "order_id": order_id,
+                "tray_count": len(weights),
+                "total_weight_milli": total_weight,
+            }
 
     def order_dashboard(self, order_date=""):
         order_date = order_date or date.today().isoformat()

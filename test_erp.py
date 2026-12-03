@@ -274,6 +274,58 @@ class ShopOrderTests(unittest.TestCase):
         self.assertEqual(yesterday_row["collected_paisa"], 5000)
         self.assertEqual(yesterday_row["outstanding_paisa"], 0)
 
+    def test_employee_shipments_save_each_tray_and_aggregate_order_weight(self):
+        shop_id = self.erp.list_customer_shops()[0]["id"]
+        product_id = self.erp.create_order_product({
+            "name": "Tray Shipment Sweet", "unit": "kg", "price": "100",
+        })
+        created = self.erp.create_shop_order({
+            "shop_id": shop_id,
+            "items": [{"product_id": product_id, "quantity": "10"}],
+        })
+
+        result = self.erp.record_shop_shipment(
+            created["id"], {"weights": ["2.5", "1.25", "0.750"]},
+        )
+        self.assertEqual(result["tray_count"], 3)
+        self.assertEqual(result["total_weight_milli"], 4500)
+        next_shipment = self.erp.record_shop_shipment(
+            created["id"], {"weights": ["0.5"]},
+        )
+        self.assertEqual(next_shipment["total_weight_milli"], 500)
+        order = self.erp.list_shop_orders(
+            date.today().isoformat(), include_prices=False,
+        )[0]
+        self.assertEqual(order["shipped_weight_milli"], 5000)
+        self.assertEqual(len(order["shipments"]), 2)
+        self.assertEqual(order["shipments"][0]["total_weight_milli"], 4500)
+        self.assertEqual(
+            [tray["weight_milli"] for tray in order["shipments"][0]["trays"]],
+            [2500, 1250, 750],
+        )
+        self.assertNotIn("total_paisa", order)
+        self.assertNotIn("unit_price_paisa", order["items"][0])
+
+    def test_employee_shipment_rejects_bad_weights_and_cancelled_orders(self):
+        shop_id = self.erp.list_customer_shops()[0]["id"]
+        product_id = self.erp.create_order_product({
+            "name": "Validated Shipment Sweet", "unit": "kg", "price": "100",
+        })
+        created = self.erp.create_shop_order({
+            "shop_id": shop_id,
+            "items": [{"product_id": product_id, "quantity": "2"}],
+        })
+        for weights in ([], ["0"], ["-1"], ["1.0001"], ["not-a-weight"], ["1e100"]):
+            with self.subTest(weights=weights), self.assertRaises(ERPError):
+                self.erp.record_shop_shipment(created["id"], {"weights": weights})
+        with self.erp.connect() as conn:
+            conn.execute(
+                "UPDATE shop_orders SET status='cancelled' WHERE id=?",
+                (created["id"],),
+            )
+        with self.assertRaises(ERPError):
+            self.erp.record_shop_shipment(created["id"], {"weights": ["1.25"]})
+
 
 class AuthenticationTests(unittest.TestCase):
     def setUp(self):
@@ -425,11 +477,23 @@ class RoleAPITests(unittest.TestCase):
         })
         self.assertEqual(status, 201)
         self.assertEqual(set(order), {"id", "order_number", "item_count"})
+        status, _, _ = self.request(
+            "POST", f"/api/employee/orders/{order['id']}/shipments",
+            {"weights": ["1.25", "0.75"]},
+        )
+        self.assertEqual(status, 401)
 
         status, _, employee_cookie = self.request("POST", "/api/auth/login", {
             "role": "employee", "password": "employ111",
         })
         self.assertEqual(status, 200)
+        status, shipment, _ = self.request(
+            "POST", f"/api/employee/orders/{order['id']}/shipments",
+            {"weights": ["1.25", "0.75"]}, cookie=employee_cookie,
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(shipment["tray_count"], 2)
+        self.assertEqual(shipment["total_weight_milli"], 2000)
         status, employee_orders, _ = self.request(
             "GET", "/api/employee/orders", cookie=employee_cookie,
         )
@@ -437,6 +501,8 @@ class RoleAPITests(unittest.TestCase):
         self.assertNotIn("total_paisa", employee_orders[0])
         self.assertNotIn("status", employee_orders[0])
         self.assertNotIn("unit_price_paisa", employee_orders[0]["items"][0])
+        self.assertEqual(employee_orders[0]["shipped_weight_milli"], 2000)
+        self.assertEqual(len(employee_orders[0]["shipments"][0]["trays"]), 2)
         status, _, _ = self.request(
             "GET", "/api/admin/orders", cookie=employee_cookie,
         )

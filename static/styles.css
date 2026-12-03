@@ -127,6 +127,8 @@ nav { display: grid; gap: 3px; }
 .role-date-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .role-date-filter label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 10px; }
 .order-date-input { width: auto; min-width: 145px; }
+.shipment-history { min-width: 190px; }.shipment-record { margin-bottom: 7px; }.shipment-record strong, .shipment-record small { display: block; }.shipment-record strong, .shipment-total { color: #cbd8ce; font-size: 10px; }.shipment-record small { margin-top: 3px; color: var(--muted); font-size: 9px; white-space: normal; }.shipment-total { display: block; margin-top: 5px; }
+.shipment-entry { min-width: 205px; margin-top: 9px; }.shipment-entry summary { color: var(--green); cursor: pointer; font-size: 10px; }.shipment-form { display: grid; gap: 8px; margin-top: 8px; }.tray-weight-list { display: grid; gap: 6px; }.tray-weight-input { display: flex; align-items: end; gap: 5px; }.tray-weight-input label { flex: 1; display: grid; gap: 4px; color: var(--muted); font-size: 9px; }.shipment-form input { width: 100%; min-height: 31px; padding: 0 7px; border: 1px solid #303d34; border-radius: 5px; background: #111915; color: var(--text); font-size: 10px; }.shipment-form .role-toolbar-actions { gap: 5px; }.shipment-form .button { min-height: 28px; padding: 0 7px; font-size: 9px; }
 .role-table-wrap { width: 100%; overflow-x: auto; }
 .role-table-wrap table { width: 100%; border-collapse: collapse; text-align: left; }
 .role-table-wrap th { padding: 11px; color: #829087; background: #131b17; font-size: 9px; text-transform: uppercase; letter-spacing: .5px; white-space: nowrap; }

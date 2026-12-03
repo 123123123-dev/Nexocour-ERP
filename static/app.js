@@ -413,11 +413,13 @@ async function renderAdminDashboard() {
     const items = order.items.map((item) =>
       `${escapeHtml(item.product_name)} · ${escapeHtml(formatOrderQuantity(item.quantity_milli, item.unit))}`
     ).join("<br>") + (order.notes ? `<small class="cell-sub">Note: ${escapeHtml(order.notes)}</small>` : "");
+    const shipments = shipmentSummaryHtml(order);
     const balance = order.balance_paisa > 0;
     return `<tr><td><strong class="mono">${escapeHtml(order.order_number)}</strong><small class="cell-sub">${escapeHtml(formatTime(order.created_at))}</small></td>
       <td><strong>${escapeHtml(order.shop_name)}</strong></td><td>${items}</td>
       <td><span class="sensitive-value ${blur}">${money(order.total_paisa)}</span></td>
       <td><span class="pill ${balance ? "warning" : "success"}">${balance ? "Due" : "Paid"}</span><small class="cell-sub"><span class="sensitive-value ${blur}">${money(order.paid_paisa)} received · ${money(order.balance_paisa)} due</span></small></td>
+      <td>${shipments}</td>
       <td>${balance ? `<form class="role-inline-form payment-form" data-order-id="${order.id}"><input class="payment-input" name="amount" type="number" step="0.01" min="0.01" max="${(order.balance_paisa / 100).toFixed(2)}" placeholder="Amount (PKR)" aria-label="Payment amount for ${escapeHtml(order.order_number)}" required><input name="note" type="hidden" value=""><button class="button small primary">Record</button></form>` : "—"}</td>
       <td><button class="button small secondary" data-action="print-order" data-order-id="${order.id}" data-order-role="admin">Print list</button></td></tr>`;
   });
@@ -449,7 +451,7 @@ async function renderAdminDashboard() {
       ${roleStat("Active shops", summary.shops.length, "Across your branches", "")}
     </section>
     <section class="role-card-panel"><div class="role-panel-title"><div><h2>Shop orders</h2><p>Record the amount received; remaining balances recalculate automatically.</p></div></div>
-      ${roleTable(["Order", "Shop", "Requested items", "Sale", "Payment", "Record payment", "Print"], orderRows, "No orders for this date.")}</section>
+      ${roleTable(["Order", "Shop", "Requested items", "Sale", "Payment", "Trays sent", "Record payment", "Print"], orderRows, "No orders for this date.")}</section>
     <section class="role-card-panel"><div class="role-panel-title"><div><h2>Shop balances</h2><p>Unpaid amounts are private to administrators.</p></div></div>
       ${roleTable(["Shop", "Daily sales", "Collected today", "Outstanding", "Account"], shopRows, "No active shops.")}</section>
     <section class="role-card-panel"><div class="role-panel-title"><div><h2>Last 14 days</h2><p>Yesterday through 14 days ago · collections are counted on the day money was received; outstanding is the current unpaid balance for orders created that day.</p></div></div>
@@ -532,7 +534,8 @@ async function renderEmployeeOrders() {
   const rows = filtered.map((order) => `<tr><td><strong>${escapeHtml(order.shop_name)}</strong></td>
     <td>${escapeHtml(order.order_number)}</td><td>${order.items.map((item) =>
       `${escapeHtml(item.product_name)} · ${escapeHtml(formatOrderQuantity(item.quantity_milli, item.unit))}`
-    ).join("<br>")}</td>    <td>${escapeHtml(formatTime(order.created_at))}</td>
+    ).join("<br>")}</td><td>${escapeHtml(formatTime(order.created_at))}</td>
+    <td>${shipmentSummaryHtml(order)}${shipmentFormHtml(order.id)}</td>
     <td><button class="button small secondary" data-action="print-order" data-order-id="${order.id}" data-order-role="employee">Print list</button></td></tr>`);
   return `${roleHeading("Branch order queue", "Choose a shop to see exactly what was requested. Prices, payments, and balances are private to administrators.",
     `<button class="button primary" data-action="employee-tab" data-tab="new-order">＋ New order</button>`)}
@@ -540,7 +543,37 @@ async function renderEmployeeOrders() {
       <label>Shop <select class="order-date-input" id="employee-shop"><option value="">All shops</option>${shopOptions}</select></label>
       <button class="button secondary" data-action="employee-filter">Show orders</button></section>
     <section class="role-card-panel"><div class="role-panel-title"><div><h2>Orders to prepare</h2><p>${filtered.length} order${filtered.length === 1 ? "" : "s"} · ${escapeHtml(selectedDate)}</p></div></div>
-    ${roleTable(["Shop", "Order", "Requested products", "Received", "Print"], rows, "No orders match this shop and date.")}</section>`;
+    ${roleTable(["Shop", "Order", "Requested products", "Order time", "Trays sent & total weight", "Print"], rows, "No orders match this shop and date.")}</section>`;
+}
+
+function formatWeight(milli) {
+  return `${(Number(milli || 0) / 1000).toFixed(3).replace(/\.?0+$/, "")} kg`;
+}
+
+function shipmentSummaryHtml(order) {
+  const shipments = order.shipments || [];
+  if (!shipments.length) return `<span class="pill neutral">No trays recorded</span>`;
+  const records = shipments.map((shipment, index) => {
+    const trays = shipment.trays.map((tray) =>
+      `Tray ${tray.tray_number}: ${formatWeight(tray.weight_milli)}`
+    ).join(" · ");
+    return `<div class="shipment-record"><strong>Shipment ${index + 1} · ${shipment.trays.length} tray${shipment.trays.length === 1 ? "" : "s"} · ${formatWeight(shipment.total_weight_milli)}</strong><small>${trays}</small></div>`;
+  }).join("");
+  return `<div class="shipment-history">${records}<strong class="shipment-total">Total sent: ${formatWeight(order.shipped_weight_milli)}</strong></div>`;
+}
+
+function shipmentTrayInputHtml(number) {
+  return `<div class="tray-weight-input"><label>Tray ${number} weight (kg)<input name="tray_weight" type="number" min="0.001" max="999999999" step="0.001" required></label>
+    ${number > 1 ? `<button class="line-remove" type="button" data-action="remove-shipment-tray" aria-label="Remove tray ${number}">×</button>` : ""}</div>`;
+}
+
+function shipmentFormHtml(orderId) {
+  return `<details class="shipment-entry"><summary>Record trays sent</summary>
+    <form class="shipment-form" data-order-id="${orderId}">
+      <div class="tray-weight-list">${shipmentTrayInputHtml(1)}</div>
+      <div class="role-toolbar-actions"><button class="button small secondary" type="button" data-action="add-shipment-tray">＋ Add tray</button>
+        <button class="button small primary">Save shipment</button></div>
+    </form></details>`;
 }
 
 async function renderOrderForm(role) {
@@ -645,12 +678,19 @@ function showPrintSheet(order, role = "employee") {
   const privateClass = role === "buyer" ? "Your branch order" : "Branch order";
   const items = order.items.map((item) => `<tr><td>${escapeHtml(item.product_name)}</td><td>${escapeHtml(formatOrderQuantity(item.quantity_milli, item.unit))}</td></tr>`).join("");
   const notes = order.notes ? `<p><strong>Notes:</strong> ${escapeHtml(order.notes)}</p>` : "";
+  const shipments = role === "employee" && order.shipments?.length
+    ? `<section class="print-shipments"><h2>Recorded shipments</h2>${(order.shipments || []).map((shipment, index) =>
+      `<p>Shipment ${index + 1}: ${shipment.trays.map((tray) =>
+        `Tray ${tray.tray_number} — ${formatWeight(tray.weight_milli)}`
+      ).join(", ")} · Total ${formatWeight(shipment.total_weight_milli)}</p>`
+    ).join("")}<strong>Total weight sent: ${formatWeight(order.shipped_weight_milli)}</strong></section>`
+    : "";
   const sheet = `<div class="print-layer" role="dialog" aria-modal="true" aria-label="Printable order">
     <article class="print-sheet"><div class="print-sheet-heading"><div><h1>${privateClass}</h1>
       <p>${escapeHtml(order.shop_name)}</p><p>Order ${escapeHtml(order.order_number)}</p></div>
       <p>${escapeHtml(formatTime(order.created_at || new Date().toISOString()))}</p></div>
       <table><thead><tr><th>Product</th><th>Weight / quantity</th></tr></thead><tbody>${items}</tbody></table>
-      ${notes}<p>Prices and payment details are not included on this order sheet.</p>
+      ${notes}${shipments}<p>Prices and payment details are not included on this order sheet.</p>
       <div class="print-sheet-actions"><button class="button secondary" data-action="close-print">Close</button><button class="button primary" data-action="print-sheet">Print order</button></div>
     </article></div>`;
   roleApp.insertAdjacentHTML("beforeend", sheet);
@@ -789,6 +829,31 @@ roleApp.addEventListener("click", async (event) => {
         state.selectedShopId = document.querySelector("#employee-shop")?.value || "";
         await renderEmployee();
         break;
+      case "add-shipment-tray": {
+        const form = button.closest(".shipment-form");
+        const list = form?.querySelector(".tray-weight-list");
+        const trayCount = list?.querySelectorAll(".tray-weight-input").length || 0;
+        if (!list || trayCount >= 100) {
+          notify("A shipment can contain at most 100 trays", true);
+          break;
+        }
+        list.insertAdjacentHTML("beforeend", shipmentTrayInputHtml(trayCount + 1));
+        break;
+      }
+      case "remove-shipment-tray": {
+        const list = button.closest(".tray-weight-list");
+        button.closest(".tray-weight-input")?.remove();
+        [...(list?.querySelectorAll(".tray-weight-input") || [])].forEach((row, index) => {
+          row.querySelector("label").firstChild.nodeValue = `Tray ${index + 1} weight (kg)`;
+          const remove = row.querySelector('[data-action="remove-shipment-tray"]');
+          if (index === 0) remove?.remove();
+          else remove?.setAttribute("aria-label", `Remove tray ${index + 1}`);
+          if (index > 0 && !remove) {
+            row.insertAdjacentHTML("beforeend", `<button class="line-remove" type="button" data-action="remove-shipment-tray" aria-label="Remove tray ${index + 1}">×</button>`);
+          }
+        });
+        break;
+      }
       case "reveal-money":
         state.showMoney = !state.showMoney;
         await renderAdmin();
@@ -940,6 +1005,17 @@ roleApp.addEventListener("submit", async (event) => {
       });
       notify("Payment recorded and balance updated");
       await renderAdmin();
+    } else if (form.classList.contains("shipment-form")) {
+      const weights = [...form.querySelectorAll('[name="tray_weight"]')]
+        .map((input) => input.value);
+      const result = await api(
+        `/api/employee/orders/${form.dataset.orderId}/shipments`,
+        { method: "POST", body: JSON.stringify({ weights }) },
+      );
+      notify(
+        `${result.tray_count} tray${result.tray_count === 1 ? "" : "s"} recorded · ${formatWeight(result.total_weight_milli)} sent`,
+      );
+      await renderEmployee();
     } else if (form.classList.contains("password-change-form")) {
       const body = Object.fromEntries(new FormData(form).entries());
       if (body.new_password !== body.confirm_password) {

@@ -234,6 +234,21 @@ CREATE TABLE IF NOT EXISTS shop_order_items (
     line_total_paisa INTEGER NOT NULL CHECK (line_total_paisa >= 0)
 );
 
+CREATE TABLE IF NOT EXISTS shop_shipments (
+    id INTEGER PRIMARY KEY,
+    order_id INTEGER NOT NULL REFERENCES shop_orders(id),
+    total_weight_milli INTEGER NOT NULL CHECK (total_weight_milli > 0),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS shop_shipment_trays (
+    id INTEGER PRIMARY KEY,
+    shipment_id INTEGER NOT NULL REFERENCES shop_shipments(id),
+    tray_number INTEGER NOT NULL CHECK (tray_number > 0),
+    weight_milli INTEGER NOT NULL CHECK (weight_milli > 0),
+    UNIQUE(shipment_id, tray_number)
+);
+
 CREATE TABLE IF NOT EXISTS shop_payments (
     id INTEGER PRIMARY KEY,
     order_id INTEGER NOT NULL REFERENCES shop_orders(id),
@@ -244,3 +259,5 @@ CREATE TABLE IF NOT EXISTS shop_payments (
 
 CREATE INDEX IF NOT EXISTS shop_orders_date_idx ON shop_orders(created_at, shop_id);
 CREATE INDEX IF NOT EXISTS shop_order_items_order_idx ON shop_order_items(order_id);
+CREATE INDEX IF NOT EXISTS shop_shipments_order_idx ON shop_shipments(order_id, created_at);
+CREATE INDEX IF NOT EXISTS shop_shipment_trays_shipment_idx ON shop_shipment_trays(shipment_id);
