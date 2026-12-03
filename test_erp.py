@@ -643,9 +643,17 @@ class RoleAPITests(unittest.TestCase):
         response = connection.getresponse()
         document = response.read().decode("utf-8")
         self.assertEqual(response.status, 200)
-        self.assertIn('id="role-app"', document)
+        self.assertIn('id="root"', document)
+        self.assertIn("./assets/app.js", document)
         self.assertEqual(response.getheader("X-Content-Type-Options"), "nosniff")
         self.assertIn("frame-ancestors 'none'", response.getheader("Content-Security-Policy"))
+        connection.close()
+
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
+        connection.request("GET", "/assets/app.js")
+        bundle_response = connection.getresponse()
+        bundle_response.read()
+        self.assertEqual(bundle_response.status, 200)
         connection.close()
 
     def test_browser_api_rejects_cross_origin_state_changes(self):
