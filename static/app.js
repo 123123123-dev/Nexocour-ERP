@@ -67,6 +67,12 @@ async function api(path, options = {}) {
     ...options,
     headers: { "Content-Type": "application/json", ...options.headers },
   });
+  if (!response.headers.get("content-type")?.includes("json")) {
+    const message = window.location.hostname.endsWith("github.io")
+      ? "The live GitHub Pages site does not have the ERP API. Sign-in and data features require the Python backend and PostgreSQL database."
+      : `The server returned an unexpected response (${response.status}).`;
+    throw new Error(message);
+  }
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "Request failed");
   return result;
