@@ -572,7 +572,7 @@ class RoleAPITests(unittest.TestCase):
         )
 
     def test_vercel_wsgi_entrypoint_serves_static_files_and_api_routes(self):
-        import app as vercel_app
+        import erp_wsgi as vercel_app
 
         def request(path):
             environ = {
@@ -601,6 +601,50 @@ class RoleAPITests(unittest.TestCase):
         status, shops = request("/api/buyer/shops")
         self.assertEqual(status, "200 OK")
         self.assertEqual(len(json.loads(shops)), 11)
+
+    def test_vercel_static_homepage_loads_without_database_configuration(self):
+        import erp_wsgi as vercel_app
+
+        environ = {
+            "PATH_INFO": "/",
+            "QUERY_STRING": "",
+            "REQUEST_METHOD": "GET",
+            "SERVER_NAME": "127.0.0.1",
+            "SERVER_PORT": str(self.port),
+            "HTTP_HOST": f"127.0.0.1:{self.port}",
+            "REMOTE_ADDR": "127.0.0.1",
+            "wsgi.input": BytesIO(),
+        }
+        response = {}
+        with (
+            patch("server.erp", None),
+            patch("server.auth", None),
+            patch.dict("os.environ", {"SUPABASE_DB_URL": "", "DATABASE_URL": ""}),
+        ):
+            body = b"".join(vercel_app.app(
+                environ,
+                lambda status, headers: response.update(
+                    status=status, headers=headers,
+                ),
+            ))
+
+        self.assertEqual(response["status"], "200 OK")
+        self.assertIn(b"Nexocour", body)
+        environ["PATH_INFO"] = "/api/auth/session"
+        response.clear()
+        with (
+            patch("server.erp", None),
+            patch("server.auth", None),
+            patch.dict("os.environ", {"SUPABASE_DB_URL": "", "DATABASE_URL": ""}),
+        ):
+            body = b"".join(vercel_app.app(
+                environ,
+                lambda status, headers: response.update(
+                    status=status, headers=headers,
+                ),
+            ))
+        self.assertEqual(response["status"], "503 Service Unavailable")
+        self.assertIn(b"database is not configured", body)
 
     def test_enrolled_admin_requires_password_then_a_valid_biometric(self):
         with self.erp.connect() as conn:

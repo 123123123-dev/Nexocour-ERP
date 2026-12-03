@@ -349,11 +349,11 @@ function renderRoleHome() {
     <p>Prepare branch orders, manage your sweets catalogue, and keep every payment accounted for. Choose how you would like to continue.</p></div>
     <section class="role-grid" aria-label="Choose a workspace">
       <button class="role-card" data-action="select-role" data-role="admin"><span class="role-card-icon">⌑</span>
-      <strong>Administrator</strong><p>Manage branches, the catalogue, prices, payment collection, passwords, and reports.</p><small>Protected · Sign in →</small></button>
+      <strong>Administrator</strong><p>Manage branches, the catalogue, prices, payment collection, passwords, and reports.</p><small>Local access · Sign in →</small></button>
       <button class="role-card" data-action="select-role" data-role="buyer"><span class="role-card-icon">＋</span>
       <strong>Buyer</strong><p>Choose your branch, place a product and quantity request, and print your order confirmation.</p><small>Open order portal →</small></button>
       <button class="role-card" data-action="select-role" data-role="employee"><span class="role-card-icon">▤</span>
-      <strong>Employee</strong><p>Find a shop's orders, enter quantities, record packing details, and print price-free order sheets.</p><small>Password protected · Sign in →</small></button>
+      <strong>Employee</strong><p>Find a shop's orders, enter quantities, record packing details, and print price-free order sheets.</p><small>Local access · Sign in →</small></button>
     </section>
     <p class="role-footnote">For your security, product prices and payment balances are only available inside the administrator workspace.</p>
   </div>`;
@@ -551,7 +551,7 @@ async function renderAdminProducts() {
     <td><span class="pill ${product.active ? product.price_per_unit_paisa ? "success" : "warning" : "neutral"}">${!product.active ? "Archived" : product.price_per_unit_paisa ? "Orderable" : "Set a price"}</span></td>
     <td><button class="button small secondary" data-action="edit-product" data-id="${product.id}">Edit</button>
     <button class="button small secondary" data-action="toggle-product" data-id="${product.id}" data-active="${product.active}">${product.active ? "Archive" : "Restore"}</button></td></tr>`);
-  return `${roleHeading("Products & prices", "Set private selling prices per kilogram or piece. Only priced, active products can be ordered.",
+  return `${roleHeading("Products & prices", "Set selling prices per kilogram or piece. Only priced, active products can be ordered.",
     `<button class="button primary" data-action="add-product">＋ Add a product</button>`)}
     <section class="role-card-panel"><div class="role-panel-title"><div><h2>Bakery catalogue</h2><p>Gulab Jamun, Barfi, Ladoo, Jalebi, Rasgulla, and Samosa are ready to configure.</p></div></div>
     ${roleTable(["Product", "Sold by", "Selling price", "Availability", "Manage"], rows, "Add a product to your catalogue.")}</section>`;
@@ -560,19 +560,16 @@ async function renderAdminProducts() {
 async function renderAdminSecurity() {
   const bio = await api("/api/admin/biometric");
   state.biometricAvailable = bio.available;
-  return `${roleHeading("Security & access", "Change administrator and employee passwords, and enroll a device fingerprint for administrator sign-in.")}
-    <div class="section-grid"><section class="role-card-panel"><div class="role-panel-title"><div><h2>Change a password</h2><p>Passwords are securely hashed. Updating the employee password signs out other employees.</p></div></div>
+  return `${roleHeading("Local access", "Change the passwords used by this browser. These passwords do not provide secure authentication.")}
+    <div class="section-grid"><section class="role-card-panel"><div class="role-panel-title"><div><h2>Change a local password</h2><p>Passwords are stored in this browser and are visible to someone with access to it.</p></div></div>
       <form class="role-form-grid password-change-form"><label>Account<select name="target_role"><option value="admin">Administrator</option><option value="employee">Employee</option></select></label>
       <label>Current administrator password<input name="current_password" type="password" autocomplete="current-password" minlength="8" required></label>
       <label>New password<input name="new_password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
       <label>Confirm new password<input name="confirm_password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
       <button class="button primary full-width">Save password</button></form>
-      <p class="role-secure-note">The initial admin password is <code>admin111</code>; change it before using the ERP with business data.</p></section>
-    <section class="role-card-panel"><div class="role-panel-title"><div><h2>Device fingerprint</h2><p>Uses your device's built-in passkey / biometric authenticator. Nexocour stores only the public verification key.</p></div></div>
-      <p><span class="pill ${bio.available ? "success" : "neutral"}">${bio.available ? "Fingerprint enrolled" : "No fingerprint enrolled"}</span></p>
-      <div class="role-toolbar-actions"><button class="button primary" data-action="register-biometric">${bio.available ? "＋ Add another device" : "＋ Enroll a device"}</button>
-      ${bio.available ? `<button class="button secondary" data-action="remove-biometric">Remove all devices</button>` : ""}</div>
-      <p class="role-secure-note">After enrollment, Admin sign-in requires both password and device verification. The browser may use a secure device PIN instead of a fingerprint. Enroll a replacement device before removing all registered devices.</p></section></div>`;
+      <p class="local-storage-warning">The initial administrator password is <code>admin111</code>. This local password is only a casual-access barrier, not security.</p></section>
+    <section class="role-card-panel"><div class="role-panel-title"><div><h2>Device verification unavailable</h2><p>Passkeys and biometric verification require a server-backed authentication system.</p></div></div>
+      <p class="local-storage-warning">Browser-only storage is not appropriate for protecting private or financial business data.</p></section></div>`;
 }
 
 async function renderEmployee() {
@@ -659,7 +656,7 @@ async function renderOrderForm(role) {
   const isEmployee = role === "employee";
   const lines = state.orderProducts.length ? `<div class="order-lines">${orderLineHtml()}</div>` : `<div class="role-empty">No products have a selling price yet. An administrator must activate and price products before orders can be placed.</div>`;
   return `${roleHeading(isEmployee ? "Create a branch order" : "Place your branch order",
-    "Choose a shop and enter each product's weight in kilograms or quantity in pieces. Prices are private and are not printed.")}
+    "Choose a shop and enter each product's weight in kilograms or quantity in pieces. Prices are not shown on the order form or printout.")}
     <section class="role-card-panel"><div class="role-panel-title"><div><h2>Order details</h2><p>Only products with an administrator-set price are available to order.</p></div></div>
       <form id="shop-order-form" data-role="${role}" class="role-form-grid">
         <label class="full-width">Branch / customer shop<select name="shop_id" required>${state.shops.map((shop) => `<option value="${shop.id}">${escapeHtml(shop.name)}</option>`).join("")}</select></label>

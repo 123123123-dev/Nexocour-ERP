@@ -60,7 +60,7 @@ async function api<T>(path: string, options?: RequestInit): Promise<T> {
     headers: { "Content-Type": "application/json", ...options?.headers },
   });
   if (!response.headers.get("content-type")?.includes("json")) {
-    throw new Error("The live GitHub Pages site has no ERP API. Admin data requires the Python backend.");
+    throw new Error("The ERP API returned an invalid response. Please try again later.");
   }
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "The request could not be completed.");
@@ -242,7 +242,7 @@ export default function AdminWorkspace() {
     <div className="role-page">
       <header className="role-toolbar">
         <span className="role-brand"><span className="role-brand-mark">N</span><span>NEXOCOUR<small>BRANCH ORDER DESK</small></span></span>
-        <div className="role-toolbar-actions"><button className="button secondary small" onClick={() => openRoute("erp", "dashboard")}>Business ERP</button><button className="button secondary small" onClick={signOut}>Sign out</button></div>
+        <div className="role-toolbar-actions"><button className="button secondary small" type="button" disabled title="Business ERP requires its Python backend and a server database.">Business ERP · server required</button><button className="button secondary small" onClick={signOut}>Sign out</button></div>
       </header>
       <nav className="role-nav" aria-label="Administrator sections">
         <button className={tab === "dashboard" ? "active" : ""} onClick={() => navigateTab("dashboard")}>Overview</button>
@@ -291,7 +291,7 @@ export default function AdminWorkspace() {
           )}
           {tab === "products" && (
             <>
-              <div className="role-main-heading"><div><div className="eyebrow">NEXOCOUR / ADMINISTRATOR</div><h1>Products &amp; prices</h1><p>Set private selling prices per kilogram or piece.</p></div><button className="button primary" onClick={() => setProductEditor({ name: "", unit: "kg", price: "" })}>＋ Add product</button></div>
+              <div className="role-main-heading"><div><div className="eyebrow">NEXOCOUR / ADMINISTRATOR</div><h1>Products &amp; prices</h1><p>Set selling prices per kilogram or piece.</p></div><button className="button primary" onClick={() => setProductEditor({ name: "", unit: "kg", price: "" })}>＋ Add product</button></div>
               {productEditor && <section className="role-card-panel"><form className="role-form-grid" onSubmit={saveProduct}><label>Product name<input name="name" maxLength={100} required defaultValue={productEditor.name} /></label><label>Sold by<select name="unit" defaultValue={productEditor.unit}><option value="kg">Kilograms</option><option value="piece">Pieces</option></select></label><label>Selling price (PKR)<input name="price" type="number" min="0" step="0.01" required defaultValue={productEditor.price} /></label><div className="role-toolbar-actions"><button className="button primary">Save product</button><button className="button secondary" type="button" onClick={() => setProductEditor(null)}>Cancel</button></div></form></section>}
               <section className="role-card-panel"><div className="role-table-wrap"><table><thead><tr><th>Product</th><th>Unit</th><th>Price</th><th>Status</th><th>Actions</th></tr></thead><tbody>
                 {products.map((product) => <tr key={product.id}><td>{product.name}</td><td>{product.unit === "kg" ? "Kilograms" : "Pieces"}</td><td>{money(product.price_per_unit_paisa)}</td><td><span className={`pill ${product.active ? product.price_per_unit_paisa ? "success" : "warning" : "neutral"}`}>{!product.active ? "Archived" : product.price_per_unit_paisa ? "Orderable" : "Set a price"}</span></td><td><div className="role-toolbar-actions"><button className="button small secondary" onClick={() => setProductEditor({ id: product.id, name: product.name, unit: product.unit, price: (product.price_per_unit_paisa / 100).toFixed(2) })}>Edit</button>{product.active && <button className="button small secondary" onClick={() => archiveProduct(product)}>Archive</button>}</div></td></tr>)}

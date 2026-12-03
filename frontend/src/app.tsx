@@ -6,6 +6,10 @@ type ProtectedWorkspace = "admin" | "employee";
 type BuyerShop = { id: number; name: string };
 type BuyerProduct = { id: number; name: string; unit: "kg" | "piece" };
 type BuyerLine = { productId: string; quantity: string };
+type InstallPromptEvent = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+};
 
 async function requestJson<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(path, {
@@ -14,7 +18,7 @@ async function requestJson<T>(path: string, options?: RequestInit): Promise<T> {
     headers: { "Content-Type": "application/json", ...options?.headers },
   });
   if (!response.headers.get("content-type")?.includes("json")) {
-    throw new Error("The live GitHub Pages site has no ERP API. Orders require the Python backend.");
+    throw new Error("The ERP API returned an invalid response. Please try again later.");
   }
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "The request could not be completed.");
@@ -34,12 +38,60 @@ export default function App() {
   const [buyerLoading, setBuyerLoading] = useState(false);
   const [buyerError, setBuyerError] = useState("");
   const [buyerOrder, setBuyerOrder] = useState<{ orderNumber: string; shopName: string; lines: BuyerLine[] } | null>(null);
+  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
+  const [installMessage, setInstallMessage] = useState("");
+  const [isInstalled, setIsInstalled] = useState(false);
 
   useEffect(() => {
     const handlePopState = () => window.location.reload();
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
+
+  useEffect(() => {
+    setIsInstalled(window.matchMedia("(display-mode: standalone)").matches);
+    const handleBeforeInstallPrompt = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as InstallPromptEvent);
+    };
+    const handleAppInstalled = () => {
+      setIsInstalled(true);
+      setInstallPrompt(null);
+      setInstallMessage("");
+    };
+    window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+    window.addEventListener("appinstalled", handleAppInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+      window.removeEventListener("appinstalled", handleAppInstalled);
+    };
+  }, []);
+
+  async function installApp() {
+    if (!installPrompt) {
+      const isAppleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent)
+        || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      if (isAppleMobile) {
+        setInstallMessage("To install, open this page in Safari, tap Share, then choose Add to Home Screen.");
+      } else if (!window.isSecureContext) {
+        setInstallMessage("Direct installation requires a secure HTTPS connection.");
+      } else if ("serviceWorker" in navigator && !navigator.serviceWorker.controller) {
+        setInstallMessage("Install support is being prepared. Refresh this page, then tap Install app again.");
+      } else {
+        setInstallMessage("This browser has not made its install prompt available. Try its Install app option from the browser menu.");
+      }
+      return;
+    }
+
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      setInstallPrompt(null);
+      if (choice.outcome === "accepted") setInstallMessage("");
+    } catch (error) {
+      setInstallMessage(error instanceof Error ? error.message : "The app could not be installed from this browser.");
+    }
+  }
 
   useEffect(() => {
     if (!workspace) return;
@@ -55,10 +107,11 @@ export default function App() {
     fetch("/api/auth/session", { credentials: "same-origin" })
       .then(async (response) => {
         if (!response.headers.get("content-type")?.includes("json")) {
-          throw new Error("The live GitHub Pages site has no ERP API. Sign-in requires the Python backend.");
+          throw new Error("The ERP API returned an invalid response. Please try again later.");
         }
-        if (!response.ok) throw new Error("Could not check the current sign-in session.");
-        return response.json();
+        const result: { role: string | null; error?: string } = await response.json();
+        if (!response.ok) throw new Error(result.error || "Could not check the current sign-in session.");
+        return result;
       })
       .then((session: { role: string | null }) => {
         if (cancelled) return;
@@ -132,7 +185,7 @@ export default function App() {
         body: JSON.stringify({ role: signInRole, password }),
       });
       if (!response.headers.get("content-type")?.includes("json")) {
-        throw new Error("The live GitHub Pages site has no ERP API. Sign-in requires the Python backend.");
+        throw new Error("The ERP API returned an invalid response. Please try again later.");
       }
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Sign-in failed.");
@@ -177,14 +230,27 @@ export default function App() {
     setWorkspace(null);
   }
 
+  const installButton = !isInstalled && (
+    <button className="button secondary install-button" type="button" onClick={installApp}>
+      Install app
+    </button>
+  );
+
   return (
     <>
       <main id="role-app" className="role-app" aria-live="polite">
+        {installMessage && (
+          <div className="install-notice" role="status">
+            <span>{installMessage}</span>
+            <button type="button" aria-label="Dismiss install message" onClick={() => setInstallMessage("")}>×</button>
+          </div>
+        )}
+        <p className="local-storage-warning" role="note">Browser-only mode: data stays in this browser, is not synced or securely protected, and may be visible to anyone using this device. Clearing browser data or switching browsers/devices can lose it. Do not store sensitive information.</p>
         {!workspace && (
           <div className="role-shell">
             <header className="role-header">
               <span className="role-brand"><span className="role-brand-mark">N</span><span>NEXOCOUR<small>BRANCH ORDER DESK</small></span></span>
-              <span className="role-header-note"><i className="branch-dot" /> Secure, local-first operations</span>
+              <div className="role-header-actions">{installButton}<span className="role-header-note"><i className="branch-dot" /> Saved on this device</span></div>
             </header>
             <div className="role-heading"><div className="eyebrow">WELCOME TO NEXOCOUR</div><h1>Your branches. One clear view.</h1>
               <p>Prepare branch orders, manage your sweets catalogue, and keep every payment accounted for. Choose how you would like to continue.</p>
@@ -192,7 +258,7 @@ export default function App() {
             <section className="role-grid" aria-label="Choose a workspace">
               <button className="role-card" onClick={() => openWorkspace("admin")}>
                 <span className="role-card-icon">⌑</span><strong>Administrator</strong>
-                <p>Manage branches, the catalogue, prices, payment collection, passwords, and reports.</p><small>Protected · Sign in →</small>
+                <p>Manage branches, the catalogue, prices, payment collection, passwords, and reports.</p><small>Local access · Sign in →</small>
               </button>
               <button className="role-card" onClick={() => openWorkspace("buyer")}>
                 <span className="role-card-icon">＋</span><strong>Buyer</strong>
@@ -200,17 +266,16 @@ export default function App() {
               </button>
               <button className="role-card" onClick={() => openWorkspace("employee")}>
                 <span className="role-card-icon">▤</span><strong>Employee</strong>
-                <p>Find a shop's orders, enter quantities, record packing details, and print price-free order sheets.</p><small>Password protected · Sign in →</small>
+                <p>Find a shop's orders, enter quantities, record packing details, and print price-free order sheets.</p><small>Local access · Sign in →</small>
               </button>
             </section>
-            <p className="role-footnote">For your security, product prices and payment balances are only available inside the administrator workspace.</p>
           </div>
         )}
         {workspace === "buyer" && (
           <div className="role-shell">
             <header className="role-header">
               <span className="role-brand"><span className="role-brand-mark">N</span><span>NEXOCOUR<small>BRANCH ORDER DESK</small></span></span>
-              <button className="button secondary" type="button" onClick={returnHome}>All workspaces</button>
+              <div className="role-header-actions">{installButton}<button className="button secondary" type="button" onClick={returnHome}>All workspaces</button></div>
             </header>
             {buyerLoading && <section className="role-login-box"><h1>Loading order form…</h1></section>}
             {!buyerLoading && buyerError && <section className="role-login-box"><h1>Could not load orders</h1><p role="alert">{buyerError}</p><button className="button secondary" onClick={returnHome}>All workspaces</button></section>}
@@ -228,7 +293,7 @@ export default function App() {
             )}
             {!buyerLoading && !buyerError && !buyerOrder && (
               <>
-                <div className="role-main-heading"><div><div className="eyebrow">NEXOCOUR / BUYER</div><h1>Place a branch order</h1><p>Choose your branch and requested quantities. Prices are private and are not shown here.</p></div></div>
+                <div className="role-main-heading"><div><div className="eyebrow">NEXOCOUR / BUYER</div><h1>Place a branch order</h1>                <p>Choose your branch and requested quantities. Prices are not shown on this form; browser storage is not private or secure.</p></div></div>
                 {!buyerShops.length ? <div className="role-empty">No active shops are available for ordering.</div> : (
                   <section className="role-card-panel">
                     <form className="role-form-grid" onSubmit={submitBuyerOrder}>
@@ -278,20 +343,21 @@ export default function App() {
           <div className="role-shell">
             <header className="role-header">
               <span className="role-brand"><span className="role-brand-mark">N</span><span>NEXOCOUR<small>BRANCH ORDER DESK</small></span></span>
-              <button className="button secondary" type="button" onClick={() => openWorkspace("buyer")}>All workspaces</button>
+              <div className="role-header-actions">{installButton}<button className="button secondary" type="button" onClick={() => openWorkspace("buyer")}>All workspaces</button></div>
             </header>
             {authState === "checking" && <section className="role-login-box"><h1>Checking sign-in…</h1></section>}
             {authState === "sign-in" && (
               <section className="role-login-box">
                 <div className="eyebrow">{signInRole === "admin" ? "ADMINISTRATOR ACCESS" : "EMPLOYEE ACCESS"}</div>
                 <h1>{signInRole === "admin" ? "Welcome back" : "Employee sign in"}</h1>
-                <p>{signInRole === "admin" ? "Enter the administrator password to access branch settings, product prices, and financial records." : "Enter the shared employee password to view and prepare branch orders."}</p>
+                <p>{signInRole === "admin" ? "Enter the local administrator password to manage shops, product prices, and orders." : "Enter the local employee password to view and prepare branch orders."}</p>
+                <p className="role-secure-note">First-use password: <code>{signInRole === "admin" ? "admin111" : "employ111"}</code>. Change it in the local access settings.</p>
                 <form className="role-form-grid" onSubmit={submitSignIn}>
                   <label>Password<input name="password" type="password" autoComplete="current-password" required maxLength={128} /></label>
                   {loginError && <p className="error-message" role="alert">{loginError}</p>}
                   <button className="button primary" type="submit">Unlock {signInRole === "admin" ? "administrator" : "employee"} workspace</button>
                 </form>
-                {signInRole === "admin" && <p className="role-secure-note">Once a device fingerprint is enrolled, Admin sign-in also requires device verification.</p>}
+                <p className="local-storage-warning" role="note">Browser-only sign-in is not secure authentication. Data is stored on this device and may be visible to anyone using it.</p>
               </section>
             )}
             {authState === "error" && <section className="role-login-box"><h1>Unable to connect</h1><p role="alert">{loginError}</p></section>}

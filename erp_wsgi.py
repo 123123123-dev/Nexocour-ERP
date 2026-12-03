@@ -72,8 +72,9 @@ class _WSGIRequestHandler(server.Handler):
 
 def app(environ, start_response):
     try:
-        _ensure_services()
         request = _WSGIRequestHandler(environ)
+        if request.path.split("?", 1)[0].startswith("/api/"):
+            _ensure_services()
         handler = {
             "GET": request.do_GET,
             "POST": request.do_POST,
@@ -86,13 +87,27 @@ def app(environ, start_response):
         status = HTTPStatus(request._status)
         body = request.wfile.getvalue()
         headers = request._response_headers
-    except (sqlite3.Error, OSError, RuntimeError) as exc:
+    except (sqlite3.Error, OSError) as exc:
         print(f"Vercel request failed: {exc}")
         status = HTTPStatus.SERVICE_UNAVAILABLE
         body = json.dumps(
             {"error": "The service is temporarily unavailable"},
             separators=(",", ":"),
         ).encode("utf-8")
+        headers = [
+            ("Content-Type", "application/json; charset=utf-8"),
+            ("Content-Length", str(len(body))),
+            ("Cache-Control", "no-store"),
+        ]
+    except RuntimeError as exc:
+        print(f"Vercel request failed: {exc}")
+        status = HTTPStatus.SERVICE_UNAVAILABLE
+        message = (
+            "The ERP database is not configured. Set SUPABASE_DB_URL or DATABASE_URL in Vercel."
+            if str(exc) == "Configure SUPABASE_DB_URL or DATABASE_URL"
+            else "The service is temporarily unavailable"
+        )
+        body = json.dumps({"error": message}, separators=(",", ":")).encode("utf-8")
         headers = [
             ("Content-Type", "application/json; charset=utf-8"),
             ("Content-Length", str(len(body))),
