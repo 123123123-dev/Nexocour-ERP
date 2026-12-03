@@ -11,6 +11,8 @@ python3 server.py
 
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000). SQLite data is stored in `data/erp.sqlite3`; set `ERP_DB_PATH` to use another database file. The app binds to loopback and is designed to run on a trusted local computer.
 
+The plain app URL opens the workspace chooser. Direct links use `?workspace=admin`, `?workspace=employee`, or `?workspace=buyer`; add `&section=products` (Admin) or `&section=new-order` (Employee) to open a specific section. The Business ERP workspace uses `?workspace=erp&section=pos`. Protected links still require the matching sign-in.
+
 ## First sign-in
 
 The home screen offers three workspaces:

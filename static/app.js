@@ -7,9 +7,15 @@ const titles = {
   suppliers: "Suppliers & buying", accounting: "Accounting",
   bookings: "Bookings", payroll: "People & payroll",
 };
+const workspaceSections = {
+  admin: ["dashboard", "shops", "products", "security"],
+  employee: ["orders", "new-order", "security"],
+  buyer: [],
+  erp: Object.keys(titles),
+};
 const state = {
   view: "dashboard", products: [], cart: [], toastTimer: null, role: null,
-  screen: "home", adminTab: "dashboard", employeeTab: "orders",
+  screen: "home", workspace: null, adminTab: "dashboard", employeeTab: "orders",
   shops: [], orderProducts: [], orders: [], selectedDate: null,
   selectedShopId: "", biometricAvailable: false, showMoney: false,
 };
@@ -20,6 +26,41 @@ const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => 
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 }[char]));
 const today = () => new Date().toISOString().slice(0, 10);
+
+function readWorkspaceRoute() {
+  const params = new URLSearchParams(window.location.search);
+  const workspace = params.get("workspace");
+  if (!Object.hasOwn(workspaceSections, workspace)) return { workspace: null };
+  const fallback = workspace === "admin" ? "dashboard"
+    : workspace === "employee" ? "orders"
+      : workspace === "erp" ? "dashboard" : null;
+  const requestedSection = params.get("section");
+  const section = workspaceSections[workspace].includes(requestedSection)
+    ? requestedSection : fallback;
+  return { workspace, section };
+}
+
+function updateWorkspaceRoute(workspace, section = null, replace = false) {
+  state.workspace = workspace;
+  const url = new URL(window.location.href);
+  if (!workspace) {
+    url.searchParams.delete("workspace");
+    url.searchParams.delete("section");
+  } else {
+    url.searchParams.set("workspace", workspace);
+    if (section) url.searchParams.set("section", section);
+    else url.searchParams.delete("section");
+  }
+  const method = replace ? "replaceState" : "pushState";
+  window.history[method]({}, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
+function applyWorkspaceRoute(route) {
+  state.workspace = route.workspace;
+  if (route.workspace === "admin" && route.section) state.adminTab = route.section;
+  if (route.workspace === "employee" && route.section) state.employeeTab = route.section;
+  if (route.workspace === "erp" && route.section) state.view = route.section;
+}
 
 async function api(path, options = {}) {
   const response = await fetch(path, {
@@ -295,6 +336,7 @@ function portalBrand() {
 function renderRoleHome() {
   state.role = null;
   appShell.hidden = true;
+  roleApp.hidden = false;
   roleApp.innerHTML = `<div class="role-shell">
     <header class="role-header">${portalBrand()}<span class="role-header-note"><i class="branch-dot"></i> Secure, local-first operations</span></header>
     <div class="role-heading"><div class="eyebrow">WELCOME TO NEXOCOUR</div><h1>Your branches. One clear view.</h1>
@@ -367,20 +409,36 @@ async function loadPortalOptions() {
 }
 
 async function showPortal() {
+  roleApp.hidden = false;
+  appShell.hidden = true;
+  if (!state.workspace) {
+    renderRoleHome();
+    return;
+  }
+  if (state.workspace === "buyer") {
+    state.role = "buyer";
+    await roleBuyer();
+    return;
+  }
   const session = await api("/api/auth/session");
   state.biometricAvailable = session.biometric_available;
-  if (session.role === "admin") {
+  if (session.role === "admin" && state.workspace === "erp") {
+    state.role = "admin";
+    roleApp.hidden = true;
+    appShell.hidden = false;
+    await render(state.view);
+  } else if (session.role === "admin" && state.workspace === "admin") {
     state.role = "admin";
     await renderAdmin();
-  } else if (session.role === "admin-pending") {
+  } else if (session.role === "admin-pending" && ["admin", "erp"].includes(state.workspace)) {
     state.role = "admin-pending";
     renderBiometricChallenge();
-  } else if (session.role === "employee") {
+  } else if (session.role === "employee" && state.workspace === "employee") {
     state.role = "employee";
     await loadPortalOptions();
     await renderEmployee();
   } else {
-    renderRoleHome();
+    renderSignIn(state.workspace === "employee" ? "employee" : "admin");
   }
 }
 
@@ -788,6 +846,7 @@ async function submitShopOrder(form) {
     state.employeeTab = "orders";
     await renderEmployee();
   } else {
+    updateWorkspaceRoute(null);
     renderRoleHome();
   }
   showPrintSheet(printableOrder, role);
@@ -820,16 +879,22 @@ roleApp.addEventListener("click", async (event) => {
   try {
     switch (button.dataset.action) {
       case "select-role":
-        if (button.dataset.role === "buyer") {
-          state.role = "buyer";
-          await roleBuyer();
-        } else renderSignIn(button.dataset.role);
+        updateWorkspaceRoute(button.dataset.role,
+          button.dataset.role === "admin" ? "dashboard"
+            : button.dataset.role === "employee" ? "orders" : null);
+        if (button.dataset.role === "buyer") await showPortal();
+        else renderSignIn(button.dataset.role);
         break;
-      case "go-home": renderRoleHome(); break;
-      case "logout": await signOut(); break;
-      case "admin-tab": state.adminTab = button.dataset.tab; await renderAdmin(); break;
+      case "go-home": updateWorkspaceRoute(null); renderRoleHome(); break;
+      case "logout": updateWorkspaceRoute(null); await signOut(); break;
+      case "admin-tab":
+        state.adminTab = button.dataset.tab;
+        updateWorkspaceRoute("admin", state.adminTab);
+        await renderAdmin();
+        break;
       case "employee-tab":
         state.employeeTab = button.dataset.tab;
+        updateWorkspaceRoute("employee", state.employeeTab);
         if (button.dataset.tab === "new-order") await loadPortalOptions();
         await renderEmployee();
         break;
@@ -915,6 +980,8 @@ roleApp.addEventListener("click", async (event) => {
         await renderAdmin();
         break;
       case "legacy":
+        state.view = "dashboard";
+        updateWorkspaceRoute("erp", state.view);
         roleApp.hidden = true;
         appShell.hidden = false;
         document.querySelector("#admin-home-button").hidden = false;
@@ -1122,6 +1189,7 @@ async function biometricLogin() {
 }
 
 document.querySelector("#admin-home-button").addEventListener("click", async () => {
+  updateWorkspaceRoute("admin", "dashboard");
   appShell.hidden = true;
   document.querySelector("#admin-home-button").hidden = true;
   roleApp.hidden = false;
@@ -1131,12 +1199,18 @@ document.querySelector("#admin-home-button").addEventListener("click", async () 
 
 document.querySelector("#navigation").addEventListener("click", (event) => {
   const item = event.target.closest("[data-view]");
-  if (item) render(item.dataset.view);
+  if (item) {
+    updateWorkspaceRoute("erp", item.dataset.view);
+    render(item.dataset.view);
+  }
 });
 
 content.addEventListener("click", async (event) => {
   const viewButton = event.target.closest("[data-view]");
-  if (viewButton) return render(viewButton.dataset.view);
+  if (viewButton) {
+    updateWorkspaceRoute("erp", viewButton.dataset.view);
+    return render(viewButton.dataset.view);
+  }
   const button = event.target.closest("[data-action]");
   if (!button) return;
   try {
@@ -1201,9 +1275,21 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") document.querySelector("#modal-root").innerHTML = "";
 });
 
+window.addEventListener("popstate", () => {
+  applyWorkspaceRoute(readWorkspaceRoute());
+  showPortal().catch((error) => {
+    roleApp.hidden = false;
+    appShell.hidden = true;
+    roleApp.innerHTML = `<div class="role-shell">${roleHeading("Unable to start", "The ERP could not connect to its local data store.")}<div class="error-panel"><strong>Could not load Nexocour ERP</strong><p>${escapeHtml(error.message)}</p></div></div>`;
+  });
+});
+
 document.querySelector("#today-label").textContent = new Intl.DateTimeFormat("en-PK", {
   weekday: "short", day: "numeric", month: "short", year: "numeric",
 }).format(new Date());
+applyWorkspaceRoute(readWorkspaceRoute());
 showPortal().catch((error) => {
+  roleApp.hidden = false;
+  appShell.hidden = true;
   roleApp.innerHTML = `<div class="role-shell">${roleHeading("Unable to start", "The ERP could not connect to its local data store.")}<div class="error-panel"><strong>Could not load Nexocour ERP</strong><p>${escapeHtml(error.message)}</p><button class="button secondary" data-action="go-home">Try again</button></div></div>`;
 });
