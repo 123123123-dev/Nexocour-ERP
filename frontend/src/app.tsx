@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import EmployeeWorkspace from "./EmployeeWorkspace";
+import AdminWorkspace from "./AdminWorkspace";
 
 type ProtectedWorkspace = "admin" | "employee";
 type BuyerShop = { id: number; name: string };
@@ -78,6 +79,7 @@ export default function App() {
   useEffect(() => {
     if (authState !== "ready" || !workspace) return;
     if (workspace === "buyer" || workspace === "employee") return;
+    if (workspace === "admin" && new URLSearchParams(window.location.search).get("section") !== "security") return;
     if (document.querySelector("script[data-legacy-app]")) return;
     const script = document.createElement("script");
     script.src = new URL(/* @vite-ignore */ "../app.js", import.meta.url).href;
@@ -269,6 +271,9 @@ export default function App() {
           </div>
         )}
         {workspace === "employee" && authState === "ready" && <EmployeeWorkspace />}
+        {workspace === "admin" && authState === "ready"
+          && new URLSearchParams(window.location.search).get("section") !== "security"
+          && <AdminWorkspace />}
         {(workspace === "admin" || workspace === "employee") && authState !== "ready" ? (
           <div className="role-shell">
             <header className="role-header">
