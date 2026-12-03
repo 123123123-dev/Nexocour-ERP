@@ -244,10 +244,13 @@ class Handler(BaseHTTPRequestHandler):
                     result = erp.create_shop_order(data)
                     return self.send_json(201, result)
                 match = re.fullmatch(
-                    r"/api/employee/orders/([1-9][0-9]*)/shipments", parsed.path
+                    r"/api/employee/orders/([1-9][0-9]*)/items/([1-9][0-9]*)/shipments",
+                    parsed.path,
                 )
                 if match:
-                    result = erp.record_shop_shipment(int(match.group(1)), data)
+                    result = erp.record_shop_shipment(
+                        int(match.group(1)), int(match.group(2)), data,
+                    )
                     return self.send_json(201, result)
                 return self.send_json(404, {"error": "Endpoint not found"})
             if parsed.path.startswith("/api/buyer/"):

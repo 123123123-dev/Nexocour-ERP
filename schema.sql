@@ -237,6 +237,7 @@ CREATE TABLE IF NOT EXISTS shop_order_items (
 CREATE TABLE IF NOT EXISTS shop_shipments (
     id INTEGER PRIMARY KEY,
     order_id INTEGER NOT NULL REFERENCES shop_orders(id),
+    order_item_id INTEGER REFERENCES shop_order_items(id),
     total_weight_milli INTEGER NOT NULL CHECK (total_weight_milli > 0),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

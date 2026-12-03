@@ -248,6 +248,28 @@ class ERP:
                     ON order_products(LOWER(name));
                 """
             conn.executescript(schema)
+            if self.database_url:
+                item_column = conn.execute(
+                    """SELECT 1 FROM information_schema.columns
+                       WHERE table_schema=current_schema()
+                         AND table_name='shop_shipments'
+                         AND column_name='order_item_id'"""
+                ).fetchone()
+            else:
+                item_column = any(
+                    column["name"] == "order_item_id"
+                    for column in conn.execute("PRAGMA table_info(shop_shipments)")
+                )
+            if not item_column:
+                column_type = "BIGINT" if self.database_url else "INTEGER"
+                conn.execute(
+                    f"""ALTER TABLE shop_shipments ADD COLUMN order_item_id
+                        {column_type} REFERENCES shop_order_items(id)"""
+                )
+            conn.execute(
+                """CREATE INDEX IF NOT EXISTS shop_shipments_order_item_idx
+                   ON shop_shipments(order_item_id)"""
+            )
             exists = conn.execute("SELECT id FROM branches LIMIT 1").fetchone()
             if exists:
                 self._seed_customer_defaults(conn)
@@ -929,14 +951,20 @@ class ERP:
             for order in orders:
                 order["balance_paisa"] = order["total_paisa"] - order["paid_paisa"]
                 order["items"] = self._rows(
-                    conn, """SELECT product_name, unit, quantity_milli,
+                    conn, """SELECT id, product_name, unit, quantity_milli,
                         unit_price_paisa, line_total_paisa FROM shop_order_items
                         WHERE order_id=? ORDER BY id""", (order["id"],),
                 )
+                for item in order["items"]:
+                    item["shipments"] = []
+                    item["shipped_weight_milli"] = 0
                 order["shipments"] = self._rows(
                     conn,
-                    """SELECT id, total_weight_milli, created_at
-                       FROM shop_shipments WHERE order_id=? ORDER BY id""",
+                    """SELECT ss.id, ss.order_item_id, oi.product_name,
+                              ss.total_weight_milli, ss.created_at
+                       FROM shop_shipments ss
+                       LEFT JOIN shop_order_items oi ON oi.id=ss.order_item_id
+                       WHERE ss.order_id=? ORDER BY ss.id""",
                     (order["id"],),
                 )
                 order["shipped_weight_milli"] = 0
@@ -948,6 +976,14 @@ class ERP:
                         (shipment["id"],),
                     )
                     order["shipped_weight_milli"] += shipment["total_weight_milli"]
+                    item = next(
+                        (candidate for candidate in order["items"]
+                         if candidate["id"] == shipment["order_item_id"]),
+                        None,
+                    )
+                    if item:
+                        item["shipments"].append(shipment)
+                        item["shipped_weight_milli"] += shipment["total_weight_milli"]
                 if not include_prices:
                     for item in order["items"]:
                         item.pop("unit_price_paisa")
@@ -957,8 +993,9 @@ class ERP:
                     order.pop("status")
             return orders
 
-    def record_shop_shipment(self, order_id, data):
+    def record_shop_shipment(self, order_id, order_item_id, data):
         order_id = self._positive_int(order_id, "order")
+        order_item_id = self._positive_int(order_item_id, "ordered product")
         raw_weights = data.get("weights")
         if not isinstance(raw_weights, list) or not 1 <= len(raw_weights) <= 100:
             raise ERPError("Enter the weight for between 1 and 100 trays")
@@ -991,10 +1028,17 @@ class ERP:
                 raise ERPError("Order not found", 404)
             if order["status"] == "cancelled":
                 raise ERPError("Cannot record a shipment for a cancelled order")
+            item = conn.execute(
+                """SELECT product_name FROM shop_order_items
+                   WHERE id=? AND order_id=?""",
+                (order_item_id, order_id),
+            ).fetchone()
+            if not item:
+                raise ERPError("Product is not part of this order", 404)
             cursor = conn.execute(
-                """INSERT INTO shop_shipments(order_id, total_weight_milli)
-                   VALUES (?, ?)""",
-                (order_id, total_weight),
+                """INSERT INTO shop_shipments(order_id, order_item_id, total_weight_milli)
+                   VALUES (?, ?, ?)""",
+                (order_id, order_item_id, total_weight),
             )
             conn.executemany(
                 """INSERT INTO shop_shipment_trays
@@ -1004,11 +1048,14 @@ class ERP:
             )
             self._audit(
                 conn, 1, "recorded", "shop_shipment", cursor.lastrowid,
-                f"order_id={order_id}; trays={len(weights)}; weight_milli={total_weight}",
+                f"order_id={order_id}; order_item_id={order_item_id}; "
+                f"trays={len(weights)}; weight_milli={total_weight}",
             )
             return {
                 "id": cursor.lastrowid,
                 "order_id": order_id,
+                "order_item_id": order_item_id,
+                "product_name": item["product_name"],
                 "tray_count": len(weights),
                 "total_weight_milli": total_weight,
             }

@@ -27,7 +27,7 @@ On a supported browser and device, an administrator can enroll a device fingerpr
 
 - Eleven example shops (Anbala 1–11) and starter sweets are created automatically. Add, rename, restore, or archive shops and products in Admin.
 - Enter selling prices per kilogram or piece in the Admin-only product catalogue. Products without a price cannot be ordered. The buyer and employee APIs omit product prices and order balances entirely.
-- Buyers can submit an order; employees can view and filter the shop order queue, submit additional orders, record one or more shipments with an individual weight for every tray, and print price-free order sheets. Each saved shipment displays its tray weights and total; the order shows the cumulative weight sent. Admin can also view shipment history.
+- Buyers can submit an order; employees can view and filter the shop order queue, submit additional orders, and record shipments separately for each ordered product. For each product (for example, Gulab Jamun), employees enter the weight in kg of every tray sent; the app displays shipment and cumulative product weights as well as the overall order total. Employees can print price-free order sheets, and Admin can view product-specific shipment history.
 - Admin shows daily sales, payments collected, and outstanding balances. Amounts start blurred and can be revealed with the eye control. Recording a partial or final payment updates the shop's balance.
 - Archived products and shops are retained so existing order history stays intact.
 
