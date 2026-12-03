@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="0; url=static/">
+  <title>Nexocour ERP</title>
+  <script>
+    const appUrl = new URL("static/", window.location.href);
+    appUrl.search = window.location.search;
+    appUrl.hash = window.location.hash;
+    window.location.replace(appUrl.href);
+  </script>
+</head>
+<body>
+  <p>Opening <a href="static/">Nexocour ERP</a>...</p>
+</body>
+</html>
