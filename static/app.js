@@ -403,9 +403,10 @@ async function renderAdmin() {
 
 async function renderAdminDashboard() {
   const selectedDate = state.selectedDate || today();
-  const [summary, orders] = await Promise.all([
+  const [summary, orders, history] = await Promise.all([
     api(`/api/admin/dashboard?date=${encodeURIComponent(selectedDate)}`),
     api(`/api/admin/orders?date=${encodeURIComponent(selectedDate)}`),
+    api("/api/admin/history"),
   ]);
   const blur = state.showMoney ? "revealed" : "";
   const orderRows = orders.map((order) => {
@@ -425,6 +426,19 @@ async function renderAdminDashboard() {
     <td><span class="sensitive-value ${blur}">${money(shop.collected_paisa)}</span></td>
     <td><span class="sensitive-value ${blur}">${money(shop.balance_paisa)}</span></td>
     <td><span class="pill ${shop.balance_paisa ? "warning" : "success"}">${shop.balance_paisa ? "Has balance" : "Settled"}</span></td></tr>`);
+  const historyRows = history.map((day) => {
+    const daysAgo = Math.round((new Date(`${today()}T12:00:00`) - new Date(`${day.date}T12:00:00`)) / 86400000);
+    const relativeDay = daysAgo === 1 ? "Yesterday" : `${daysAgo} days ago`;
+    const formattedDay = new Date(`${day.date}T12:00:00`).toLocaleDateString([], {
+      weekday: "short", month: "short", day: "numeric",
+    });
+    return `<tr><td><strong>${escapeHtml(formattedDay)}</strong><small class="cell-sub">${relativeDay}</small></td>
+      <td>${day.order_count}</td>
+      <td><span class="sensitive-value ${blur}">${money(day.sales_paisa)}</span></td>
+      <td><span class="sensitive-value ${blur}">${money(day.collected_paisa)}</span></td>
+      <td><span class="sensitive-value ${blur}">${money(day.outstanding_paisa)}</span></td>
+      <td><button class="button small secondary" data-action="admin-history-date" data-date="${escapeHtml(day.date)}">View orders</button></td></tr>`;
+  });
   return `${roleHeading("Branch overview", "Daily orders, recorded collections, and outstanding balances. Product and sales figures stay hidden until you reveal them.",
     `<button class="button secondary" data-action="reveal-money" aria-label="${state.showMoney ? "Hide" : "Reveal"} financial totals">${state.showMoney ? "◉ Hide amounts" : "◎ Reveal amounts"}</button>`)}
     <section class="role-card-panel role-date-filter"><label>Sales date <input class="order-date-input" id="admin-date" type="date" value="${escapeHtml(selectedDate)}"></label><button class="button secondary" data-action="admin-date">View day</button></section>
@@ -437,7 +451,9 @@ async function renderAdminDashboard() {
     <section class="role-card-panel"><div class="role-panel-title"><div><h2>Shop orders</h2><p>Record the amount received; remaining balances recalculate automatically.</p></div></div>
       ${roleTable(["Order", "Shop", "Requested items", "Sale", "Payment", "Record payment", "Print"], orderRows, "No orders for this date.")}</section>
     <section class="role-card-panel"><div class="role-panel-title"><div><h2>Shop balances</h2><p>Unpaid amounts are private to administrators.</p></div></div>
-      ${roleTable(["Shop", "Daily sales", "Collected today", "Outstanding", "Account"], shopRows, "No active shops.")}</section>`;
+      ${roleTable(["Shop", "Daily sales", "Collected today", "Outstanding", "Account"], shopRows, "No active shops.")}</section>
+    <section class="role-card-panel"><div class="role-panel-title"><div><h2>Last 14 days</h2><p>Yesterday through 14 days ago · collections are counted on the day money was received; outstanding is the current unpaid balance for orders created that day.</p></div></div>
+      ${roleTable(["Day", "Orders", "Bills created", "Paid that day", "Outstanding on bills", "Orders"], historyRows, "No order or payment activity in this period.")}</section>`;
 }
 
 function roleStat(label, value, note, blur) {
@@ -762,6 +778,10 @@ roleApp.addEventListener("click", async (event) => {
         break;
       case "admin-date":
         state.selectedDate = document.querySelector("#admin-date")?.value || today();
+        await renderAdmin();
+        break;
+      case "admin-history-date":
+        state.selectedDate = button.dataset.date;
         await renderAdmin();
         break;
       case "employee-filter":

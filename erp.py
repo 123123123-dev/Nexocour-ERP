@@ -1,8 +1,9 @@
 import os
+import re
 import sqlite3
 import uuid
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
@@ -16,6 +17,140 @@ class ERPError(ValueError):
     def __init__(self, message, status=400):
         super().__init__(message)
         self.status = status
+
+
+class _PostgresCursor:
+    def __init__(self, cursor, returning_id=False):
+        self._cursor = cursor
+        self._returning_id = returning_id
+        self._id_loaded = False
+        self._lastrowid = None
+
+    @staticmethod
+    def _normalize(row):
+        if row is None:
+            return None
+        normalized = {}
+        for key, value in row.items():
+            if isinstance(value, datetime):
+                value = value.isoformat(sep=" ")
+            elif isinstance(value, date):
+                value = value.isoformat()
+            elif isinstance(value, Decimal):
+                value = int(value) if value == value.to_integral_value() else float(value)
+            normalized[key] = value
+        return normalized
+
+    @property
+    def lastrowid(self):
+        if self._returning_id and not self._id_loaded:
+            row = self.fetchone()
+            self._lastrowid = row["id"] if row else None
+            self._id_loaded = True
+        return self._lastrowid
+
+    @property
+    def rowcount(self):
+        return self._cursor.rowcount
+
+    def fetchone(self):
+        return self._normalize(self._cursor.fetchone())
+
+    def fetchall(self):
+        return [self._normalize(row) for row in self._cursor.fetchall()]
+
+
+class _PostgresConnection:
+    def __init__(self, connection, psycopg):
+        self._connection = connection
+        self._psycopg = psycopg
+
+    @staticmethod
+    def _prepare(sql, params=(), returning_id=False):
+        statement = sql.strip()
+        if statement.upper().startswith("PRAGMA "):
+            return None, params, False
+        ignore_conflict = bool(re.match(r"INSERT\s+OR\s+IGNORE\s+INTO\b", statement, re.I))
+        statement = re.sub(
+            r"INSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", statement, flags=re.I
+        )
+        statement = re.sub(
+            r"date\(([\w.]+)\)\s*(=|>=|<=)\s*date\(\?\)",
+            r"(\1)::date \2 (%s)::date",
+            statement,
+            flags=re.I,
+        )
+        statement = statement.replace("?", "%s")
+        if ignore_conflict:
+            statement = f"{statement} ON CONFLICT DO NOTHING"
+        returning = returning_id and bool(re.match(r"INSERT\s+INTO\b", statement, re.I))
+        if returning and not re.search(r"\bRETURNING\b", statement, re.I):
+            table = re.match(r"INSERT\s+INTO\s+([a-z_]\w*)", statement, re.I).group(1)
+            if table.lower() not in {
+                "app_settings", "auth_login_attempts", "auth_sessions", "auth_challenges",
+            }:
+                statement = f"{statement} RETURNING id"
+            else:
+                returning = False
+        return statement, params, returning
+
+    @staticmethod
+    def _database_error(exc):
+        raise sqlite3.DatabaseError(
+            "The database request could not be completed"
+        ) from exc
+
+    def execute(self, sql, params=()):
+        statement, values, returning = self._prepare(sql, params, returning_id=True)
+        if statement is None:
+            return _PostgresCursor(_EmptyCursor())
+        try:
+            return _PostgresCursor(self._connection.execute(statement, values), returning)
+        except self._psycopg.IntegrityError as exc:
+            raise sqlite3.IntegrityError(str(exc).splitlines()[0]) from exc
+        except self._psycopg.Error as exc:
+            self._database_error(exc)
+
+    def executemany(self, sql, rows):
+        statement, _, _ = self._prepare(sql)
+        if statement is None:
+            return _PostgresCursor(_EmptyCursor())
+        try:
+            return _PostgresCursor(self._connection.executemany(statement, rows))
+        except self._psycopg.IntegrityError as exc:
+            raise sqlite3.IntegrityError(str(exc).splitlines()[0]) from exc
+        except self._psycopg.Error as exc:
+            self._database_error(exc)
+
+    def executescript(self, script):
+        for statement in script.split(";"):
+            if statement.strip():
+                self.execute(statement)
+
+    def commit(self):
+        try:
+            self._connection.commit()
+        except self._psycopg.Error as exc:
+            self._database_error(exc)
+
+    def rollback(self):
+        self._connection.rollback()
+
+    def close(self):
+        self._connection.close()
+
+
+class _EmptyCursor:
+    lastrowid = None
+    rowcount = 0
+
+    @staticmethod
+    def fetchone():
+        return None
+
+    @staticmethod
+    def fetchall():
+        return []
 
 
 def paisa(value, field="amount"):
@@ -42,17 +177,40 @@ def amount_from_paisa(value):
 
 class ERP:
     def __init__(self, db_path=None):
-        self.db_path = Path(db_path or os.environ.get("ERP_DB_PATH", DEFAULT_DB))
-        self.db_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        configured_url = os.environ.get("SUPABASE_DB_URL") or os.environ.get("DATABASE_URL")
+        self.database_url = configured_url if db_path is None else None
+        self.db_path = None if self.database_url else Path(
+            db_path or os.environ.get("ERP_DB_PATH", DEFAULT_DB)
+        )
+        if self.db_path:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.initialize()
-        if os.name == "posix":
+        if self.db_path and os.name == "posix":
             self.db_path.chmod(0o600)
 
     @contextmanager
     def connect(self):
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
+        if self.database_url:
+            try:
+                import psycopg
+                from psycopg.rows import dict_row
+            except ImportError as exc:
+                raise RuntimeError(
+                    "Install psycopg to use the configured Supabase database"
+                ) from exc
+            try:
+                raw_conn = psycopg.connect(
+                    self.database_url, row_factory=dict_row, prepare_threshold=None,
+                )
+            except psycopg.Error as exc:
+                raise sqlite3.DatabaseError(
+                    "The database request could not be completed"
+                ) from exc
+            conn = _PostgresConnection(raw_conn, psycopg)
+        else:
+            conn = sqlite3.connect(self.db_path)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
         try:
             yield conn
             conn.commit()
@@ -64,7 +222,32 @@ class ERP:
 
     def initialize(self):
         with self.connect() as conn:
-            conn.executescript((ROOT / "schema.sql").read_text(encoding="utf-8"))
+            schema = (ROOT / "schema.sql").read_text(encoding="utf-8")
+            if self.database_url:
+                schema = schema.replace("PRAGMA foreign_keys = ON;", "")
+                schema = schema.replace(" COLLATE NOCASE", "")
+                schema = re.sub(
+                    r"\bINTEGER PRIMARY KEY\b",
+                    "BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY",
+                    schema,
+                    flags=re.I,
+                )
+                schema = re.sub(r"\bINTEGER\b", "BIGINT", schema, flags=re.I)
+                schema = re.sub(r"\bREAL\b", "DOUBLE PRECISION", schema, flags=re.I)
+                schema = re.sub(r"\bBLOB\b", "BYTEA", schema, flags=re.I)
+                schema = re.sub(
+                    r"\bTEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\b",
+                    "TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP",
+                    schema,
+                    flags=re.I,
+                )
+                schema += """
+                CREATE UNIQUE INDEX IF NOT EXISTS customer_shops_name_lower_idx
+                    ON customer_shops(LOWER(name));
+                CREATE UNIQUE INDEX IF NOT EXISTS order_products_name_lower_idx
+                    ON order_products(LOWER(name));
+                """
+            conn.executescript(schema)
             exists = conn.execute("SELECT id FROM branches LIMIT 1").fetchone()
             if exists:
                 self._seed_customer_defaults(conn)
@@ -769,13 +952,14 @@ class ERP:
                 (order_date,),
             ).fetchone()
             collections = conn.execute(
-                "SELECT COALESCE(SUM(amount_paisa), 0) FROM shop_payments WHERE date(created_at)=date(?)",
+                """SELECT COALESCE(SUM(amount_paisa), 0) AS collected
+                   FROM shop_payments WHERE date(created_at)=date(?)""",
                 (order_date,),
-            ).fetchone()[0]
+            ).fetchone()["collected"]
             outstanding = conn.execute(
-                """SELECT COALESCE(SUM(total_paisa-paid_paisa), 0)
+                """SELECT COALESCE(SUM(total_paisa-paid_paisa), 0) AS outstanding
                    FROM shop_orders WHERE status='open'"""
-            ).fetchone()[0]
+            ).fetchone()["outstanding"]
             shops = self._rows(conn, """SELECT s.id, s.name, s.phone,
                 COALESCE((SELECT SUM(o.total_paisa) FROM shop_orders o
                     WHERE o.shop_id=s.id AND o.status!='cancelled'
@@ -792,6 +976,66 @@ class ERP:
                 "collected_paisa": collections, "outstanding_paisa": outstanding,
                 "order_count": totals["order_count"], "shops": shops,
             }
+
+    def order_history(self):
+        end_date = date.today() - timedelta(days=1)
+        start_date = end_date - timedelta(days=13)
+        start, end = start_date.isoformat(), end_date.isoformat()
+        days = {
+            (start_date + timedelta(days=offset)).isoformat(): {
+                "date": (start_date + timedelta(days=offset)).isoformat(),
+                "sales_paisa": 0,
+                "order_count": 0,
+                "collected_paisa": 0,
+                "outstanding_paisa": 0,
+            }
+            for offset in range(14)
+        }
+        with self.connect() as conn:
+            orders = self._rows(
+                conn,
+                """SELECT date(created_at) AS order_date,
+                          COALESCE(SUM(total_paisa), 0) AS sales_paisa,
+                          COUNT(*) AS order_count
+                   FROM shop_orders
+                   WHERE status!='cancelled'
+                     AND date(created_at)>=date(?) AND date(created_at)<=date(?)
+                   GROUP BY date(created_at)""",
+                (start, end),
+            )
+            payments = self._rows(
+                conn,
+                """SELECT date(created_at) AS payment_date,
+                          COALESCE(SUM(amount_paisa), 0) AS collected_paisa
+                   FROM shop_payments
+                   WHERE date(created_at)>=date(?) AND date(created_at)<=date(?)
+                   GROUP BY date(created_at)""",
+                (start, end),
+            )
+            outstanding = self._rows(
+                conn,
+                """SELECT date(created_at) AS order_date,
+                          COALESCE(SUM(total_paisa-paid_paisa), 0) AS outstanding_paisa
+                   FROM shop_orders
+                   WHERE status='open'
+                     AND date(created_at)>=date(?) AND date(created_at)<=date(?)
+                   GROUP BY date(created_at)""",
+                (start, end),
+            )
+        for row in orders:
+            day = days.get(str(row["order_date"]))
+            if day:
+                day["sales_paisa"] = row["sales_paisa"]
+                day["order_count"] = row["order_count"]
+        for row in payments:
+            day = days.get(str(row["payment_date"]))
+            if day:
+                day["collected_paisa"] = row["collected_paisa"]
+        for row in outstanding:
+            day = days.get(str(row["order_date"]))
+            if day:
+                day["outstanding_paisa"] = row["outstanding_paisa"]
+        return list(days.values())
 
     def record_shop_payment(self, order_id, data):
         order_id = self._positive_int(order_id, "order")

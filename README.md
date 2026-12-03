@@ -41,10 +41,22 @@ Administrators can open **Business ERP** for the existing point-of-sale and oper
 - Customer bookings and payroll runs with base salary and sales commission calculations.
 - Audit events for operational writes and a responsive, keyboard-friendly browser interface.
 
-## Security and deployment
+## Security
 
 All roles and permissions are enforced by the local server, not just hidden in the interface. Financial and catalogue endpoints require the Admin role; employee and buyer order responses do not include prices or payment data. State-changing browser requests are same-origin checked, and session cookies are HTTP-only and same-site.
 
-The Buyer portal is open and the development server intentionally binds to loopback. **Do not expose it to a network or use it as a public buyer website** without adding deployment-appropriate HTTPS, hosting, identity management, abuse protections, backups, and security review. WebAuthn fingerprints require a supported authenticator and a secure browser origin; localhost is supported for local development.
+The development server intentionally binds to loopback. WebAuthn fingerprints require a supported authenticator and a secure browser origin; localhost is supported for local development.
 
 Amounts are stored as integer paisa. The bakery-order ledger and the pre-existing POS/accounting workspace are separate workflows; bakery orders and payments are summarized in the Admin order dashboard.
+
+## Deploy to Vercel with Supabase
+
+The Vercel entrypoint is `app.py`. It requires a persistent PostgreSQL database; the app deliberately returns an unavailable response instead of falling back to temporary serverless storage when the database URL is missing.
+
+1. Create a Supabase project and copy its PostgreSQL connection URI. Use the pooled connection URI when available.
+2. Import this GitHub repository into Vercel and deploy it with the Python runtime.
+3. In the Vercel project's encrypted environment variables, set `SUPABASE_DB_URL` to the connection URI. Set `APP_ORIGIN` to the exact public HTTPS origin, for example `https://erp.example.com`. Do not commit either value or paste database credentials into source code.
+4. Redeploy after setting environment variables. On its first request, the app creates the schema and default shops/products in Supabase. It does not import data from a local SQLite database.
+5. Sign in with the initial passwords above, change both immediately, and enroll a device passkey/fingerprint from Admin Security. The browser may ask for the device PIN instead of a fingerprint.
+
+Authentication sessions, biometric challenges, login rate limits, orders, catalogue, and payments are stored in PostgreSQL so they work across serverless instances. Keep the Supabase database backed up and restrict access to its connection URI. A deployment cannot be completed until a Vercel project and Supabase database are provisioned and their secrets are configured.

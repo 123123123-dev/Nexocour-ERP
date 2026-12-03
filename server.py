@@ -1,4 +1,3 @@
-import ipaddress
 import json
 import mimetypes
 import re
@@ -9,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from auth import AuthManager
+from auth import AuthManager, validate_request_origin
 from erp import ERP, ERPError
 
 
@@ -97,23 +96,9 @@ class Handler(BaseHTTPRequestHandler):
         if not origin:
             self.send_json(403, {"error": "Request origin is required"})
             return False
-        parsed_origin = urlparse(origin)
-        parsed_host = urlparse(f"//{self.headers.get('Host', '')}")
         try:
-            host_is_loopback = (
-                parsed_host.hostname == "localhost"
-                or ipaddress.ip_address(parsed_host.hostname).is_loopback
-            )
-        except ValueError:
-            host_is_loopback = False
-        if (
-            parsed_origin.scheme not in ("http", "https")
-            or parsed_origin.netloc != self.headers.get("Host", "")
-            or parsed_origin.path
-            or parsed_origin.query
-            or parsed_origin.fragment
-            or not host_is_loopback
-        ):
+            validate_request_origin(self.headers.get("Host", ""), origin)
+        except ERPError:
             self.send_json(403, {"error": "Request origin is not allowed"})
             return False
         return True
@@ -168,6 +153,8 @@ class Handler(BaseHTTPRequestHandler):
                     ))
                 if parsed.path == "/api/admin/dashboard":
                     return self.send_json(200, erp.order_dashboard(query.get("date", [""])[0]))
+                if parsed.path == "/api/admin/history":
+                    return self.send_json(200, erp.order_history())
                 if parsed.path == "/api/admin/biometric":
                     return self.send_json(200, {"available": auth.has_biometrics()})
             if parsed.path.startswith("/api/"):

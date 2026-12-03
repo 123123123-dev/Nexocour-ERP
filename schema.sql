@@ -170,6 +170,31 @@ CREATE TABLE IF NOT EXISTS admin_credentials (
     sign_count INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS auth_sessions (
+    token_hash TEXT PRIMARY KEY,
+    role TEXT NOT NULL,
+    expires_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS auth_login_attempts (
+    client_hash TEXT PRIMARY KEY,
+    failures INTEGER NOT NULL,
+    locked_until REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);
+
+CREATE TABLE IF NOT EXISTS auth_challenges (
+    token_hash TEXT NOT NULL,
+    challenge_id TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    challenge BLOB NOT NULL,
+    rp_id TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    expires_at REAL NOT NULL,
+    PRIMARY KEY (token_hash, challenge_id)
+);
+
 CREATE TABLE IF NOT EXISTS customer_shops (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL COLLATE NOCASE UNIQUE,

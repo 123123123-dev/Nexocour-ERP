@@ -3,8 +3,8 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import os
 import secrets
-import threading
 import time
 from urllib.parse import urlsplit
 
@@ -31,13 +31,53 @@ SESSION_SECONDS = 8 * 60 * 60
 CHALLENGE_SECONDS = 2 * 60
 
 
+def validate_request_origin(host, origin):
+    if not isinstance(host, str) or not isinstance(origin, str) or len(host) > 255:
+        raise ERPError("Request origin is not allowed", 403)
+    try:
+        parsed_host = urlsplit(f"//{host}")
+        parsed_origin = urlsplit(origin)
+        host_port = parsed_host.port
+        origin_port = parsed_origin.port
+    except ValueError as exc:
+        raise ERPError("Request origin is not allowed", 403) from exc
+    if (
+        parsed_host.username or parsed_host.password or parsed_host.path or
+        parsed_host.query or parsed_host.fragment or not parsed_host.hostname or
+        parsed_origin.scheme not in ("http", "https") or
+        parsed_origin.hostname != parsed_host.hostname or
+        origin_port != host_port or parsed_origin.path or
+        parsed_origin.query or parsed_origin.fragment or parsed_origin.username or
+        parsed_origin.password
+    ):
+        raise ERPError("Request origin is not allowed", 403)
+    hostname = parsed_host.hostname.lower()
+    try:
+        is_loopback = ipaddress.ip_address(hostname).is_loopback
+    except ValueError:
+        is_loopback = hostname == "localhost"
+    if is_loopback and parsed_origin.scheme == "http":
+        return hostname
+
+    app_origin = os.environ.get("APP_ORIGIN", "").rstrip("/")
+    vercel_host = os.environ.get("VERCEL_URL", "").lower()
+    if (
+        parsed_origin.scheme == "https"
+        and (origin.rstrip("/") == app_origin if app_origin else False)
+    ):
+        return hostname
+    if (
+        parsed_origin.scheme == "https"
+        and os.environ.get("VERCEL") == "1"
+        and parsed_host.netloc.lower() == vercel_host
+    ):
+        return hostname
+    raise ERPError("Request origin is not allowed", 403)
+
+
 class AuthManager:
     def __init__(self, erp):
         self.erp = erp
-        self._lock = threading.RLock()
-        self._sessions = {}
-        self._challenges = {}
-        self._login_attempts = {}
         with self.erp.connect() as conn:
             for role, password in (("admin", "admin111"), ("employee", "employ111")):
                 key = f"{role}_password"
@@ -77,54 +117,85 @@ class AuthManager:
         if not isinstance(password, str) or len(password) > 256:
             raise ERPError("Password is invalid")
         now = time.time()
-        with self._lock:
-            failures, locked_until = self._login_attempts.get(client_key, (0, 0))
-            if locked_until > now:
-                raise ERPError("Too many sign-in attempts. Try again in one minute.", 429)
+        client_hash = hashlib.sha256(client_key.encode()).hexdigest()
         with self.erp.connect() as conn:
+            attempt = conn.execute(
+                "SELECT failures, locked_until FROM auth_login_attempts WHERE client_hash=?",
+                (client_hash,),
+            ).fetchone()
+            if attempt and attempt["locked_until"] > now:
+                raise ERPError("Too many sign-in attempts. Try again in one minute.", 429)
             row = conn.execute(
                 "SELECT value FROM app_settings WHERE key=?", (f"{role}_password",)
             ).fetchone()
-        if not row:
-            raise ERPError("Sign-in settings are unavailable", 500)
-        if not self._check_password(password, row["value"]):
-            with self._lock:
-                failures, _ = self._login_attempts.get(client_key, (0, 0))
-                failures += 1
-                self._login_attempts[client_key] = (
-                    (0, now + 60) if failures >= 5 else (failures, 0)
+            if not row:
+                raise ERPError("Sign-in settings are unavailable", 500)
+            if not self._check_password(password, row["value"]):
+                failures = (
+                    attempt["failures"] + 1
+                    if attempt and not attempt["locked_until"]
+                    else 1
                 )
+                locked_until = now + 60 if failures >= 5 else 0
+                conn.execute(
+                    """INSERT INTO auth_login_attempts(client_hash, failures, locked_until)
+                       VALUES (?, ?, ?) ON CONFLICT(client_hash) DO UPDATE SET
+                       failures=excluded.failures, locked_until=excluded.locked_until""",
+                    (client_hash, failures, locked_until),
+                )
+                invalid_password = True
+            else:
+                conn.execute(
+                    "DELETE FROM auth_login_attempts WHERE client_hash=?", (client_hash,)
+                )
+                invalid_password = False
+        if invalid_password:
             raise ERPError("Incorrect password")
-        with self._lock:
-            self._login_attempts.pop(client_key, None)
-            session_role = (
-                "admin-pending" if role == "admin" and self.has_biometrics() else role
-            )
-            return self._create_session(session_role)
+        session_role = (
+            "admin-pending" if role == "admin" and self.has_biometrics() else role
+        )
+        return self._create_session(session_role)
 
     def _create_session(self, role):
         token = secrets.token_urlsafe(32)
         lifetime = CHALLENGE_SECONDS if role == "admin-pending" else SESSION_SECONDS
-        self._sessions[token] = {"role": role, "expires": time.time() + lifetime}
+        now = time.time()
+        with self.erp.connect() as conn:
+            conn.execute("DELETE FROM auth_sessions WHERE expires_at<=?", (now,))
+            conn.execute("DELETE FROM auth_challenges WHERE expires_at<=?", (now,))
+            conn.execute(
+                "INSERT INTO auth_sessions(token_hash, role, expires_at) VALUES (?, ?, ?)",
+                (self._token_hash(token), role, now + lifetime),
+            )
         return token
+
+    @staticmethod
+    def _token_hash(token):
+        return hashlib.sha256(token.encode()).hexdigest() if token else ""
 
     def role_for(self, token):
         if not token:
             return None
-        with self._lock:
-            session = self._sessions.get(token)
+        token_hash = self._token_hash(token)
+        with self.erp.connect() as conn:
+            session = conn.execute(
+                "SELECT role, expires_at FROM auth_sessions WHERE token_hash=?",
+                (token_hash,),
+            ).fetchone()
             if not session:
                 return None
-            if session["expires"] <= time.time():
-                self._sessions.pop(token, None)
+            if session["expires_at"] <= time.time():
+                conn.execute("DELETE FROM auth_sessions WHERE token_hash=?", (token_hash,))
                 return None
             return session["role"]
 
     def logout(self, token):
-        with self._lock:
-            self._sessions.pop(token, None)
-            for key in [key for key in self._challenges if key[0] == token]:
-                self._challenges.pop(key, None)
+        token_hash = self._token_hash(token)
+        if not token_hash:
+            return
+        with self.erp.connect() as conn:
+            conn.execute("DELETE FROM auth_sessions WHERE token_hash=?", (token_hash,))
+            conn.execute("DELETE FROM auth_challenges WHERE token_hash=?", (token_hash,))
 
     def change_password(self, token, actor_role, current_password, new_password, target_role=None):
         self._validate_password(current_password)
@@ -144,56 +215,58 @@ class AuthManager:
                 "UPDATE app_settings SET value=? WHERE key=?",
                 (self._hash_password(new_password), f"{target_role}_password"),
             )
-        with self._lock:
-            revoked_roles = {target_role}
+            revoked_roles = [target_role]
             if target_role == "admin":
-                revoked_roles.add("admin-pending")
-            for session_token, session in list(self._sessions.items()):
-                if session["role"] in revoked_roles and session_token != token:
-                    self._sessions.pop(session_token, None)
+                revoked_roles.append("admin-pending")
+            placeholders = ",".join("?" for _ in revoked_roles)
+            conn.execute(
+                f"""DELETE FROM auth_challenges WHERE token_hash IN
+                    (SELECT token_hash FROM auth_sessions WHERE role IN ({placeholders})
+                     AND token_hash!=?)""",
+                (*revoked_roles, self._token_hash(token)),
+            )
+            conn.execute(
+                f"""DELETE FROM auth_sessions WHERE role IN ({placeholders})
+                    AND token_hash!=?""",
+                (*revoked_roles, self._token_hash(token)),
+            )
 
     def has_biometrics(self):
         with self.erp.connect() as conn:
-            return conn.execute("SELECT EXISTS(SELECT 1 FROM admin_credentials)").fetchone()[0] == 1
+            row = conn.execute(
+                "SELECT EXISTS(SELECT 1 FROM admin_credentials) AS enabled"
+            ).fetchone()
+            return bool(row["enabled"])
 
     @staticmethod
     def _origin_details(host, origin):
-        if not isinstance(host, str) or not isinstance(origin, str) or len(host) > 255:
-            raise ERPError("Biometric sign-in is available only from this device")
-        parsed_host = urlsplit(f"//{host}")
-        parsed_origin = urlsplit(origin)
-        if (
-            parsed_host.username or parsed_host.password or parsed_host.path or
-            parsed_host.query or parsed_host.fragment or not parsed_host.hostname or
-            parsed_origin.scheme != "http" or parsed_origin.hostname != parsed_host.hostname or
-            parsed_origin.port != parsed_host.port or parsed_origin.path or
-            parsed_origin.query or parsed_origin.fragment or parsed_origin.username
-        ):
-            raise ERPError("Biometric sign-in is available only from this device")
-        hostname = parsed_host.hostname.lower()
         try:
-            is_loopback = ipaddress.ip_address(hostname).is_loopback
-        except ValueError:
-            is_loopback = hostname == "localhost"
-        if not is_loopback:
-            raise ERPError("Biometric sign-in requires localhost")
-        return hostname, f"http://{host}"
+            hostname = validate_request_origin(host, origin)
+        except ERPError as exc:
+            raise ERPError("Biometric sign-in origin is not allowed", 403) from exc
+        return hostname, origin
 
     def _save_challenge(self, token, purpose, challenge, rp_id, origin):
         challenge_id = secrets.token_urlsafe(24)
-        with self._lock:
-            now = time.time()
-            for key, value in list(self._challenges.items()):
-                if value["expires"] <= now:
-                    self._challenges.pop(key, None)
-            self._challenges[(token, challenge_id)] = {
-                "purpose": purpose,
-                "challenge": challenge,
-                "rp_id": rp_id,
-                "origin": origin,
-                "expires": now + CHALLENGE_SECONDS,
-            }
+        token_hash = self._token_hash(token)
+        expires_at = time.time() + CHALLENGE_SECONDS
+        with self.erp.connect() as conn:
+            conn.execute("DELETE FROM auth_challenges WHERE expires_at<=?", (time.time(),))
+            conn.execute(
+                """INSERT INTO auth_challenges
+                   (token_hash, challenge_id, purpose, challenge, rp_id, origin, expires_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (token_hash, challenge_id, purpose, challenge, rp_id, origin, expires_at),
+            )
         return challenge_id
+
+    def _consume_challenge(self, token, challenge_id):
+        with self.erp.connect() as conn:
+            return conn.execute(
+                """DELETE FROM auth_challenges WHERE token_hash=? AND challenge_id=?
+                   AND expires_at>? RETURNING purpose, challenge, rp_id, origin""",
+                (self._token_hash(token), challenge_id, time.time()),
+            ).fetchone()
 
     def registration_options(self, token, host, origin):
         rp_id, expected_origin = self._origin_details(host, origin)
@@ -225,8 +298,7 @@ class AuthManager:
         challenge_id = data.get("challenge_id")
         if not isinstance(challenge_id, str):
             raise ERPError("Biometric enrollment challenge is invalid")
-        with self._lock:
-            challenge = self._challenges.pop((token, challenge_id), None)
+        challenge = self._consume_challenge(token, challenge_id)
         if not challenge or challenge["purpose"] != "register":
             raise ERPError("Biometric enrollment expired; please try again", 400)
         if challenge["rp_id"] != rp_id or challenge["origin"] != expected_origin:
@@ -278,8 +350,7 @@ class AuthManager:
         challenge_id = data.get("challenge_id")
         if not isinstance(challenge_id, str):
             raise ERPError("Biometric sign-in challenge is invalid")
-        with self._lock:
-            challenge = self._challenges.pop((pending_token, challenge_id), None)
+        challenge = self._consume_challenge(pending_token, challenge_id)
         if not challenge or challenge["purpose"] != "authenticate":
             raise ERPError("Biometric sign-in expired; please try again", 400)
         if challenge["rp_id"] != rp_id or challenge["origin"] != expected_origin:
@@ -315,8 +386,7 @@ class AuthManager:
                 "UPDATE admin_credentials SET sign_count=? WHERE id=?",
                 (verified.new_sign_count, row["id"]),
             )
-        with self._lock:
-            return self._create_session("admin")
+        return self._create_session("admin")
 
     def remove_biometrics(self):
         with self.erp.connect() as conn:

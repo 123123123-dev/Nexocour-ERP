@@ -1,13 +1,16 @@
 import http.client
+from io import BytesIO
 import json
 import re
 import threading
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
 from http.server import ThreadingHTTPServer
-from erp import ERP, ERPError
+from unittest.mock import patch
+from erp import ERP, ERPError, _PostgresConnection, _PostgresCursor
 from auth import AuthManager
 
 
@@ -94,6 +97,31 @@ class ERPWorkflowTests(unittest.TestCase):
         )
         balance = self.erp.trial_balance()
         self.assertEqual(balance["debit_total"], balance["credit_total"])
+
+
+class PostgresAdapterTests(unittest.TestCase):
+    def test_adapter_translates_auth_queries_and_normalizes_aggregate_values(self):
+        inserts = (
+            "INSERT INTO auth_login_attempts(client_hash, failures, locked_until) VALUES (?, ?, ?)",
+            "INSERT INTO auth_sessions(token_hash, role, expires_at) VALUES (?, ?, ?)",
+            "INSERT INTO auth_challenges(token_hash, challenge_id, purpose, challenge, rp_id, origin, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        for insert in inserts:
+            statement, _, returns_id = _PostgresConnection._prepare(
+                insert, returning_id=True,
+            )
+            self.assertNotIn("RETURNING id", statement)
+            self.assertFalse(returns_id)
+        self.assertIn("%s", statement)
+
+        statement, _, _ = _PostgresConnection._prepare(
+            "SELECT SUM(total_paisa) FROM shop_orders WHERE date(created_at)=date(?)"
+        )
+        self.assertIn("created_at)::date = (%s)::date", statement)
+        self.assertEqual(
+            _PostgresCursor._normalize({"total": Decimal("3050")}),
+            {"total": 3050},
+        )
 
 
 class ShopOrderTests(unittest.TestCase):
@@ -202,6 +230,50 @@ class ShopOrderTests(unittest.TestCase):
         self.assertEqual(shop["collected_paisa"], 12500)
         self.assertEqual(shop["balance_paisa"], 37500)
 
+    def test_two_week_history_separates_billed_paid_and_remaining_by_day(self):
+        shop_id = self.erp.list_customer_shops()[0]["id"]
+        product_id = self.erp.create_order_product({
+            "name": "History Test Sweet", "unit": "kg", "price": "100",
+        })
+        created = self.erp.create_shop_order({
+            "shop_id": shop_id, "items": [{"product_id": product_id, "quantity": "2"}],
+        })
+        old_order = self.erp.create_shop_order({
+            "shop_id": shop_id, "items": [{"product_id": product_id, "quantity": "1"}],
+        })
+        three_days_ago = date.today() - timedelta(days=3)
+        fifteen_days_ago = date.today() - timedelta(days=15)
+        yesterday = date.today() - timedelta(days=1)
+        with self.erp.connect() as conn:
+            conn.execute(
+                "UPDATE shop_orders SET created_at=? WHERE id=?",
+                (f"{three_days_ago.isoformat()} 12:00:00", created["id"]),
+            )
+            conn.execute(
+                "UPDATE shop_orders SET created_at=? WHERE id=?",
+                (f"{fifteen_days_ago.isoformat()} 12:00:00", old_order["id"]),
+            )
+        self.erp.record_shop_payment(created["id"], {"amount": "50"})
+        with self.erp.connect() as conn:
+            conn.execute(
+                "UPDATE shop_payments SET created_at=? WHERE order_id=?",
+                (f"{yesterday.isoformat()} 12:00:00", created["id"]),
+            )
+
+        history = self.erp.order_history()
+        self.assertEqual(len(history), 14)
+        self.assertEqual(history[0]["date"], (date.today() - timedelta(days=14)).isoformat())
+        self.assertEqual(history[-1]["date"], yesterday.isoformat())
+        three_days = next(day for day in history if day["date"] == three_days_ago.isoformat())
+        self.assertEqual(three_days["sales_paisa"], 20000)
+        self.assertEqual(three_days["order_count"], 1)
+        self.assertEqual(three_days["collected_paisa"], 0)
+        self.assertEqual(three_days["outstanding_paisa"], 15000)
+        yesterday_row = history[-1]
+        self.assertEqual(yesterday_row["sales_paisa"], 0)
+        self.assertEqual(yesterday_row["collected_paisa"], 5000)
+        self.assertEqual(yesterday_row["outstanding_paisa"], 0)
+
 
 class AuthenticationTests(unittest.TestCase):
     def setUp(self):
@@ -234,7 +306,7 @@ class AuthenticationTests(unittest.TestCase):
         new_employee_token = self.auth.login("employee", "new-admin-pass", "employee-test")
         self.assertEqual(self.auth.role_for(new_employee_token), "employee")
 
-    def test_biometric_origins_must_be_loopback_only(self):
+    def test_biometric_origins_allow_loopback_or_configured_https_host(self):
         self.assertEqual(
             self.auth._origin_details("localhost:8000", "http://localhost:8000"),
             ("localhost", "http://localhost:8000"),
@@ -243,6 +315,35 @@ class AuthenticationTests(unittest.TestCase):
             self.auth._origin_details("127.0.0.1:8000", "http://attacker.example:8000")
         with self.assertRaises(ERPError):
             self.auth._origin_details("attacker.example:8000", "http://attacker.example:8000")
+        with patch.dict("os.environ", {"APP_ORIGIN": "https://erp.example.com"}):
+            self.assertEqual(
+                self.auth._origin_details(
+                    "erp.example.com", "https://erp.example.com",
+                ),
+                ("erp.example.com", "https://erp.example.com"),
+            )
+            with self.assertRaises(ERPError):
+                self.auth._origin_details(
+                    "attacker.example", "https://attacker.example",
+                )
+
+    def test_sessions_challenges_and_login_limits_survive_auth_manager_restart(self):
+        token = self.auth.login("employee", "employ111", "durable-session")
+        challenge_id = self.auth._save_challenge(
+            token, "register", b"stored-challenge", "localhost", "http://localhost",
+        )
+        restarted_auth = AuthManager(self.erp)
+        self.assertEqual(restarted_auth.role_for(token), "employee")
+        challenge = restarted_auth._consume_challenge(token, challenge_id)
+        self.assertEqual(challenge["challenge"], b"stored-challenge")
+        self.assertIsNone(restarted_auth._consume_challenge(token, challenge_id))
+
+        for _ in range(5):
+            with self.assertRaises(ERPError):
+                self.auth.login("employee", "wrong-password", "durable-limit")
+        with self.assertRaises(ERPError) as error:
+            restarted_auth.login("employee", "employ111", "durable-limit")
+        self.assertEqual(error.exception.status, 429)
 
     def test_changing_admin_password_revokes_pending_biometric_signins(self):
         admin_session = self.auth.login("admin", "admin111", "admin")
@@ -300,6 +401,8 @@ class RoleAPITests(unittest.TestCase):
     def test_roles_enforce_price_visibility_and_protect_admin_endpoints(self):
         status, _, _ = self.request("GET", "/api/admin/products")
         self.assertEqual(status, 401)
+        status, _, _ = self.request("GET", "/api/admin/history")
+        self.assertEqual(status, 401)
         status, _, _ = self.request("GET", "/api/products")
         self.assertEqual(status, 401)
         status, _, _ = self.request("POST", "/api/products", {})
@@ -343,12 +446,23 @@ class RoleAPITests(unittest.TestCase):
             "role": "admin", "password": "admin111",
         })
         self.assertEqual(status, 200)
+        status, overview, _ = self.request(
+            "GET", "/api/dashboard", cookie=admin_cookie,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(overview["branch"]["name"], "Main Branch")
+        self.assertIn("today_sales", overview)
         status, admin_orders, _ = self.request(
             "GET", "/api/admin/orders", cookie=admin_cookie,
         )
         self.assertEqual(status, 200)
         self.assertIn("total_paisa", admin_orders[0])
         self.assertIn("unit_price_paisa", admin_orders[0]["items"][0])
+        status, history, _ = self.request(
+            "GET", "/api/admin/history", cookie=admin_cookie,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(history), 14)
         status, registration, _ = self.request(
             "POST", "/api/admin/biometric/options", {},
             cookie=admin_cookie,
@@ -360,6 +474,37 @@ class RoleAPITests(unittest.TestCase):
             registration["options"]["authenticatorSelection"]["authenticatorAttachment"],
             "platform",
         )
+
+    def test_vercel_wsgi_entrypoint_serves_static_files_and_api_routes(self):
+        import app as vercel_app
+
+        def request(path):
+            environ = {
+                "PATH_INFO": path,
+                "QUERY_STRING": "",
+                "REQUEST_METHOD": "GET",
+                "SERVER_NAME": "127.0.0.1",
+                "SERVER_PORT": str(self.port),
+                "HTTP_HOST": f"127.0.0.1:{self.port}",
+                "HTTP_ORIGIN": self.origin,
+                "REMOTE_ADDR": "127.0.0.1",
+                "wsgi.input": BytesIO(),
+            }
+            response = {}
+            body = b"".join(vercel_app.app(
+                environ,
+                lambda status, headers: response.update(
+                    status=status, headers=headers,
+                ),
+            ))
+            return response["status"], body
+
+        status, page = request("/")
+        self.assertEqual(status, "200 OK")
+        self.assertIn(b"Nexocour", page)
+        status, shops = request("/api/buyer/shops")
+        self.assertEqual(status, "200 OK")
+        self.assertEqual(len(json.loads(shops)), 11)
 
     def test_enrolled_admin_requires_password_then_a_valid_biometric(self):
         with self.erp.connect() as conn:
