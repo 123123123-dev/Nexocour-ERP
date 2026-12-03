@@ -109,7 +109,8 @@ def app(environ, start_response):
         print(f"Vercel request failed: {exc}")
         status = HTTPStatus.SERVICE_UNAVAILABLE
         message = (
-            "The ERP database is not configured. Set SUPABASE_DB_URL or DATABASE_URL in Vercel."
+            "The ERP database is not available in this Vercel deployment. Add the Supabase "
+            "PostgreSQL connection string as SUPABASE_DB_URL (Production environment), then redeploy."
             if str(exc).startswith("Set SUPABASE_DB_URL")
             else "The service is temporarily unavailable"
         )

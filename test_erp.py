@@ -668,7 +668,7 @@ class RoleAPITests(unittest.TestCase):
                 ),
             ))
         self.assertEqual(response["status"], "503 Service Unavailable")
-        self.assertIn(b"database is not configured", body)
+        self.assertIn(b"SUPABASE_DB_URL (Production environment)", body)
 
     def test_enrolled_admin_requires_password_then_a_valid_biometric(self):
         with self.erp.connect() as conn:
