@@ -207,7 +207,7 @@ export default function EmployeeWorkspace() {
         <>
           {tab === "orders" && (
             <>
-              <div className="role-main-heading"><div><div className="eyebrow">NEXOCOUR / EMPLOYEE</div><h1>Branch order queue</h1><p>Review requests and record each tray sent. Printed order sheets omit prices.</p></div><button className="button primary" onClick={() => setTab("new-order")}>＋ New order</button></div>
+              <div className="role-main-heading"><div><div className="eyebrow">NEXOCOUR / EMPLOYEE</div><h1>Branch order queue</h1><p>Review requests and record each tray sent. Prices and balances stay private.</p></div><button className="button primary" onClick={() => setTab("new-order")}>＋ New order</button></div>
               <section className="role-card-panel role-date-filter">
                 <label>Order date<input className="order-date-input" type="date" value={selectedDate} onChange={(event) => setSelectedDate(event.target.value)} /></label>
                 <label>Shop<select className="order-date-input" value={selectedShop} onChange={(event) => setSelectedShop(event.target.value)}><option value="">All shops</option>{shops.map((shop) => <option key={shop.id} value={shop.id}>{shop.name}</option>)}</select></label>
@@ -243,7 +243,7 @@ export default function EmployeeWorkspace() {
           )}
           {tab === "new-order" && (
             <>
-              <div className="role-main-heading"><div><div className="eyebrow">NEXOCOUR / EMPLOYEE</div><h1>Create a branch order</h1><p>Prices are not shown on the order form or printout.</p></div></div>
+              <div className="role-main-heading"><div><div className="eyebrow">NEXOCOUR / EMPLOYEE</div><h1>Create a branch order</h1><p>Prices are private and are not printed.</p></div></div>
               {!shops.length ? <div className="role-empty">No active shops are available.</div> : (
                 <section className="role-card-panel"><form className="role-form-grid" onSubmit={submitOrder}>
                   <label className="full-width">Branch<select name="shop_id" required>{shops.map((shop) => <option key={shop.id} value={shop.id}>{shop.name}</option>)}</select></label>

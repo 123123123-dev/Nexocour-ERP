@@ -60,7 +60,14 @@ def validate_request_origin(host, origin):
         return hostname
 
     app_origin = os.environ.get("APP_ORIGIN", "").rstrip("/")
-    vercel_host = os.environ.get("VERCEL_URL", "").lower()
+    vercel_hosts = {
+        value.lower()
+        for value in (
+            os.environ.get("VERCEL_URL", ""),
+            os.environ.get("VERCEL_PROJECT_PRODUCTION_URL", ""),
+        )
+        if value
+    }
     if (
         parsed_origin.scheme == "https"
         and (origin.rstrip("/") == app_origin if app_origin else False)
@@ -69,7 +76,7 @@ def validate_request_origin(host, origin):
     if (
         parsed_origin.scheme == "https"
         and os.environ.get("VERCEL") == "1"
-        and parsed_host.netloc.lower() == vercel_host
+        and parsed_host.netloc.lower() in vercel_hosts
     ):
         return hostname
     raise ERPError("Request origin is not allowed", 403)

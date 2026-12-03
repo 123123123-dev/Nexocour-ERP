@@ -245,12 +245,11 @@ export default function App() {
             <button type="button" aria-label="Dismiss install message" onClick={() => setInstallMessage("")}>×</button>
           </div>
         )}
-        <p className="local-storage-warning" role="note">Browser-only mode: data stays in this browser, is not synced or securely protected, and may be visible to anyone using this device. Clearing browser data or switching browsers/devices can lose it. Do not store sensitive information.</p>
         {!workspace && (
           <div className="role-shell">
             <header className="role-header">
               <span className="role-brand"><span className="role-brand-mark">N</span><span>NEXOCOUR<small>BRANCH ORDER DESK</small></span></span>
-              <div className="role-header-actions">{installButton}<span className="role-header-note"><i className="branch-dot" /> Saved on this device</span></div>
+              <div className="role-header-actions">{installButton}<span className="role-header-note"><i className="branch-dot" /> Secure, local-first operations</span></div>
             </header>
             <div className="role-heading"><div className="eyebrow">WELCOME TO NEXOCOUR</div><h1>Your branches. One clear view.</h1>
               <p>Prepare branch orders, manage your sweets catalogue, and keep every payment accounted for. Choose how you would like to continue.</p>
@@ -258,7 +257,7 @@ export default function App() {
             <section className="role-grid" aria-label="Choose a workspace">
               <button className="role-card" onClick={() => openWorkspace("admin")}>
                 <span className="role-card-icon">⌑</span><strong>Administrator</strong>
-                <p>Manage branches, the catalogue, prices, payment collection, passwords, and reports.</p><small>Local access · Sign in →</small>
+                <p>Manage branches, the catalogue, prices, payment collection, passwords, and reports.</p><small>Protected · Sign in →</small>
               </button>
               <button className="role-card" onClick={() => openWorkspace("buyer")}>
                 <span className="role-card-icon">＋</span><strong>Buyer</strong>
@@ -266,7 +265,7 @@ export default function App() {
               </button>
               <button className="role-card" onClick={() => openWorkspace("employee")}>
                 <span className="role-card-icon">▤</span><strong>Employee</strong>
-                <p>Find a shop's orders, enter quantities, record packing details, and print price-free order sheets.</p><small>Local access · Sign in →</small>
+                <p>Find a shop's orders, enter quantities, record packing details, and print price-free order sheets.</p><small>Password protected · Sign in →</small>
               </button>
             </section>
           </div>
@@ -350,14 +349,13 @@ export default function App() {
               <section className="role-login-box">
                 <div className="eyebrow">{signInRole === "admin" ? "ADMINISTRATOR ACCESS" : "EMPLOYEE ACCESS"}</div>
                 <h1>{signInRole === "admin" ? "Welcome back" : "Employee sign in"}</h1>
-                <p>{signInRole === "admin" ? "Enter the local administrator password to manage shops, product prices, and orders." : "Enter the local employee password to view and prepare branch orders."}</p>
-                <p className="role-secure-note">First-use password: <code>{signInRole === "admin" ? "admin111" : "employ111"}</code>. Change it in the local access settings.</p>
+                <p>{signInRole === "admin" ? "Enter the administrator password to access branch settings, product prices, and financial records." : "Enter the shared employee password to view and prepare branch orders."}</p>
                 <form className="role-form-grid" onSubmit={submitSignIn}>
                   <label>Password<input name="password" type="password" autoComplete="current-password" required maxLength={128} /></label>
                   {loginError && <p className="error-message" role="alert">{loginError}</p>}
                   <button className="button primary" type="submit">Unlock {signInRole === "admin" ? "administrator" : "employee"} workspace</button>
                 </form>
-                <p className="local-storage-warning" role="note">Browser-only sign-in is not secure authentication. Data is stored on this device and may be visible to anyone using it.</p>
+                {signInRole === "admin" && <p className="role-secure-note">Once a device fingerprint is enrolled, Admin sign-in also requires device verification.</p>}
               </section>
             )}
             {authState === "error" && <section className="role-login-box"><h1>Unable to connect</h1><p role="alert">{loginError}</p></section>}

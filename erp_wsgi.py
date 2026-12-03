@@ -21,8 +21,14 @@ def _ensure_services():
             return
         import os
 
-        if not (os.environ.get("SUPABASE_DB_URL") or os.environ.get("DATABASE_URL")):
-            raise RuntimeError("Configure SUPABASE_DB_URL or DATABASE_URL")
+        if not (
+            os.environ.get("SUPABASE_DB_URL")
+            or os.environ.get("DATABASE_URL")
+            or os.environ.get("POSTGRES_URL")
+        ):
+            raise RuntimeError(
+                "Set SUPABASE_DB_URL, DATABASE_URL, or POSTGRES_URL in Vercel Production."
+            )
         erp = ERP()
         server.erp = erp
         server.auth = AuthManager(erp)
@@ -104,7 +110,7 @@ def app(environ, start_response):
         status = HTTPStatus.SERVICE_UNAVAILABLE
         message = (
             "The ERP database is not configured. Set SUPABASE_DB_URL or DATABASE_URL in Vercel."
-            if str(exc) == "Configure SUPABASE_DB_URL or DATABASE_URL"
+            if str(exc).startswith("Set SUPABASE_DB_URL")
             else "The service is temporarily unavailable"
         )
         body = json.dumps({"error": message}, separators=(",", ":")).encode("utf-8")

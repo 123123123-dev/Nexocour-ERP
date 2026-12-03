@@ -100,6 +100,19 @@ class ERPWorkflowTests(unittest.TestCase):
 
 
 class PostgresAdapterTests(unittest.TestCase):
+    def test_erp_accepts_vercel_postgres_url_environment_variable(self):
+        erp = ERP.__new__(ERP)
+        with (
+            patch.dict("os.environ", {
+                "SUPABASE_DB_URL": "",
+                "DATABASE_URL": "",
+                "POSTGRES_URL": "postgresql://db.example/nexocour",
+            }),
+            patch.object(ERP, "initialize"),
+        ):
+            ERP.__init__(erp)
+        self.assertEqual(erp.database_url, "postgresql://db.example/nexocour")
+
     def test_adapter_translates_auth_queries_and_normalizes_aggregate_values(self):
         inserts = (
             "INSERT INTO auth_login_attempts(client_hash, failures, locked_until) VALUES (?, ?, ?)",
@@ -399,6 +412,17 @@ class AuthenticationTests(unittest.TestCase):
                 self.auth._origin_details(
                     "attacker.example", "https://attacker.example",
                 )
+        with patch.dict("os.environ", {
+            "VERCEL": "1",
+            "VERCEL_URL": "nexocour-erp-preview.vercel.app",
+            "VERCEL_PROJECT_PRODUCTION_URL": "nexocour-erp.vercel.app",
+        }):
+            self.assertEqual(
+                self.auth._origin_details(
+                    "nexocour-erp.vercel.app", "https://nexocour-erp.vercel.app",
+                ),
+                ("nexocour-erp.vercel.app", "https://nexocour-erp.vercel.app"),
+            )
 
     def test_sessions_challenges_and_login_limits_survive_auth_manager_restart(self):
         token = self.auth.login("employee", "employ111", "durable-session")
@@ -619,7 +643,7 @@ class RoleAPITests(unittest.TestCase):
         with (
             patch("server.erp", None),
             patch("server.auth", None),
-            patch.dict("os.environ", {"SUPABASE_DB_URL": "", "DATABASE_URL": ""}),
+            patch.dict("os.environ", {"SUPABASE_DB_URL": "", "DATABASE_URL": "", "POSTGRES_URL": ""}),
         ):
             body = b"".join(vercel_app.app(
                 environ,
@@ -635,7 +659,7 @@ class RoleAPITests(unittest.TestCase):
         with (
             patch("server.erp", None),
             patch("server.auth", None),
-            patch.dict("os.environ", {"SUPABASE_DB_URL": "", "DATABASE_URL": ""}),
+            patch.dict("os.environ", {"SUPABASE_DB_URL": "", "DATABASE_URL": "", "POSTGRES_URL": ""}),
         ):
             body = b"".join(vercel_app.app(
                 environ,

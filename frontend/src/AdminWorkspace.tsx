@@ -242,7 +242,7 @@ export default function AdminWorkspace() {
     <div className="role-page">
       <header className="role-toolbar">
         <span className="role-brand"><span className="role-brand-mark">N</span><span>NEXOCOUR<small>BRANCH ORDER DESK</small></span></span>
-        <div className="role-toolbar-actions"><button className="button secondary small" type="button" disabled title="Business ERP requires its Python backend and a server database.">Business ERP · server required</button><button className="button secondary small" onClick={signOut}>Sign out</button></div>
+        <div className="role-toolbar-actions"><button className="button secondary small" onClick={() => openRoute("erp", "dashboard")}>Business ERP</button><button className="button secondary small" onClick={signOut}>Sign out</button></div>
       </header>
       <nav className="role-nav" aria-label="Administrator sections">
         <button className={tab === "dashboard" ? "active" : ""} onClick={() => navigateTab("dashboard")}>Overview</button>

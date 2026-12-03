@@ -349,11 +349,11 @@ function renderRoleHome() {
     <p>Prepare branch orders, manage your sweets catalogue, and keep every payment accounted for. Choose how you would like to continue.</p></div>
     <section class="role-grid" aria-label="Choose a workspace">
       <button class="role-card" data-action="select-role" data-role="admin"><span class="role-card-icon">⌑</span>
-      <strong>Administrator</strong><p>Manage branches, the catalogue, prices, payment collection, passwords, and reports.</p><small>Local access · Sign in →</small></button>
+      <strong>Administrator</strong><p>Manage branches, the catalogue, prices, payment collection, passwords, and reports.</p><small>Protected · Sign in →</small></button>
       <button class="role-card" data-action="select-role" data-role="buyer"><span class="role-card-icon">＋</span>
       <strong>Buyer</strong><p>Choose your branch, place a product and quantity request, and print your order confirmation.</p><small>Open order portal →</small></button>
       <button class="role-card" data-action="select-role" data-role="employee"><span class="role-card-icon">▤</span>
-      <strong>Employee</strong><p>Find a shop's orders, enter quantities, record packing details, and print price-free order sheets.</p><small>Local access · Sign in →</small></button>
+      <strong>Employee</strong><p>Find a shop's orders, enter quantities, record packing details, and print price-free order sheets.</p><small>Password protected · Sign in →</small></button>
     </section>
     <p class="role-footnote">For your security, product prices and payment balances are only available inside the administrator workspace.</p>
   </div>`;
@@ -560,16 +560,19 @@ async function renderAdminProducts() {
 async function renderAdminSecurity() {
   const bio = await api("/api/admin/biometric");
   state.biometricAvailable = bio.available;
-  return `${roleHeading("Local access", "Change the passwords used by this browser. These passwords do not provide secure authentication.")}
-    <div class="section-grid"><section class="role-card-panel"><div class="role-panel-title"><div><h2>Change a local password</h2><p>Passwords are stored in this browser and are visible to someone with access to it.</p></div></div>
+  return `${roleHeading("Security & access", "Change administrator and employee passwords, and enroll a device fingerprint for administrator sign-in.")}
+    <div class="section-grid"><section class="role-card-panel"><div class="role-panel-title"><div><h2>Change a password</h2><p>Passwords are securely hashed. Updating the employee password signs out other employees.</p></div></div>
       <form class="role-form-grid password-change-form"><label>Account<select name="target_role"><option value="admin">Administrator</option><option value="employee">Employee</option></select></label>
       <label>Current administrator password<input name="current_password" type="password" autocomplete="current-password" minlength="8" required></label>
       <label>New password<input name="new_password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
       <label>Confirm new password<input name="confirm_password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
       <button class="button primary full-width">Save password</button></form>
-      <p class="local-storage-warning">The initial administrator password is <code>admin111</code>. This local password is only a casual-access barrier, not security.</p></section>
-    <section class="role-card-panel"><div class="role-panel-title"><div><h2>Device verification unavailable</h2><p>Passkeys and biometric verification require a server-backed authentication system.</p></div></div>
-      <p class="local-storage-warning">Browser-only storage is not appropriate for protecting private or financial business data.</p></section></div>`;
+      <p class="role-secure-note">The initial admin password is <code>admin111</code>; change it before using the ERP with business data.</p></section>
+    <section class="role-card-panel"><div class="role-panel-title"><div><h2>Device fingerprint</h2><p>Uses your device's built-in passkey / biometric authenticator. Nexocour stores only the public verification key.</p></div></div>
+      <p><span class="pill ${bio.available ? "success" : "neutral"}">${bio.available ? "Fingerprint enrolled" : "No fingerprint enrolled"}</span></p>
+      <div class="role-toolbar-actions"><button class="button primary" data-action="register-biometric">${bio.available ? "＋ Add another device" : "＋ Enroll a device"}</button>
+      ${bio.available ? `<button class="button secondary" data-action="remove-biometric">Remove all devices</button>` : ""}</div>
+      <p class="role-secure-note">After enrollment, Admin sign-in requires both password and device verification. The browser may use a secure device PIN instead of a fingerprint. Enroll a replacement device before removing all registered devices.</p></section></div>`;
 }
 
 async function renderEmployee() {

@@ -177,7 +177,11 @@ def amount_from_paisa(value):
 
 class ERP:
     def __init__(self, db_path=None):
-        configured_url = os.environ.get("SUPABASE_DB_URL") or os.environ.get("DATABASE_URL")
+        configured_url = (
+            os.environ.get("SUPABASE_DB_URL")
+            or os.environ.get("DATABASE_URL")
+            or os.environ.get("POSTGRES_URL")
+        )
         self.database_url = configured_url if db_path is None else None
         self.db_path = None if self.database_url else Path(
             db_path or os.environ.get("ERP_DB_PATH", DEFAULT_DB)
