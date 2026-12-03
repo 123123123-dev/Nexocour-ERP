@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101714">
+  <title>Nexocour ERP</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main id="role-app" class="role-app" aria-live="polite"></main>
+  <div id="app-shell" class="app-shell" hidden>
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="Nexocour ERP home">
+        <span class="brand-mark">N</span>
+        <span><strong>NEXOCOUR</strong><small>OPERATIONS SUITE</small></span>
+      </a>
+      <div class="branch-switch"><span class="branch-dot"></span><span id="branch-name">Main Branch</span><span class="chevron">⌄</span></div>
+      <div class="nav-label">WORKSPACE</div>
+      <nav id="navigation" aria-label="Main navigation">
+        <button class="nav-item active" data-view="dashboard"><span class="nav-icon">⌂</span>Overview</button>
+        <button class="nav-item" data-view="pos"><span class="nav-icon">▣</span>Point of sale</button>
+        <button class="nav-item" data-view="inventory"><span class="nav-icon">▤</span>Inventory</button>
+        <button class="nav-item" data-view="suppliers"><span class="nav-icon">⇄</span>Suppliers &amp; buying</button>
+        <button class="nav-item" data-view="accounting"><span class="nav-icon">◷</span>Accounting</button>
+        <button class="nav-item" data-view="bookings"><span class="nav-icon">▦</span>Bookings</button>
+        <button class="nav-item" data-view="payroll"><span class="nav-icon">♙</span>People &amp; payroll</button>
+      </nav>
+      <div class="sidebar-footer">
+        <span class="avatar">LO</span>
+        <span class="profile"><strong>Local Operator</strong><small>Administrator</small></span>
+        <span class="more">···</span>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="topbar">
+        <div class="breadcrumbs"><span>Workspace</span><span class="crumb-separator">/</span><strong id="page-title">Overview</strong></div>
+        <div class="top-actions"><button class="text-button role-home-back" id="admin-home-button" type="button">← Admin home</button><span class="today-label" id="today-label"></span><span class="top-divider"></span><span class="status-indicator"><i></i>System operational</span></div>
+      </header>
+      <section id="content" class="content" aria-live="polite"></section>
+    </main>
+  </div>
+  <div id="toast" class="toast" role="status"></div>
+  <div id="modal-root"></div>
+</body>
+</html>
